@@ -688,7 +688,7 @@ body[data-scene="match"] .zone-warning { top: max(72px, calc(env(safe-area-inset
   body[data-scene="match"] .arena-tools { width: auto; max-width: 100%; flex-wrap: wrap; gap: 4px 8px; }
   body[data-scene="match"] .progress-readout { width: clamp(90px, 24vw, 115px); }
   body[data-scene="match"] .view-controls { flex-wrap: wrap; }
-  body[data-scene="match"] .zone-warning { top: max(114px, calc(env(safe-area-inset-top) + 104px)); }
+  body[data-scene="match"] .zone-warning { z-index: 5; top: max(114px, calc(env(safe-area-inset-top) + 104px)); }
 }
 
 /* Buttons & Knobs frame with fixed pixel corners and a stretchable center. */
