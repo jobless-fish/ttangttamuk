@@ -27,7 +27,7 @@
 ## GitHub Pages에 공개하기
 
 1. 저장소의 **Settings → Pages → Source**에서 **GitHub Actions**를 선택합니다.
-2. **Actions → Publish game to GitHub Pages → Run workflow**를 실행합니다. 배포는 수동으로 시작합니다.
+2. `main`에 변경을 올리면 GitHub Pages에 자동 배포됩니다. 수동 배포는 **Actions → Publish game to GitHub Pages → Run workflow**에서 실행합니다.
 3. 로컬에서 배포본을 만들려면 `node scripts/build-pages.js`를 실행합니다. 웹에 필요한 파일만 `dist/pages`에 복사합니다.
 
 Pages 배포본에는 싱글플레이와 브라우저 멀티가 들어 있습니다. 같은 네트워크에서 PC의 Node.js 서버로 방을 열려면 `node server.js`로 실행합니다.
