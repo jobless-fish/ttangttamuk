@@ -22,9 +22,11 @@ const finaleStatus = $("#finale-status");
 const matchClock = $("#match-clock");
 const resultPhoto = $("#result-photo");
 const resultReveal = $("#result-reveal");
+const revealMap = $("#reveal-map").getContext("2d");
 const resultPodium = $("#result-podium");
 const matchBar = $("#match-controls");
-const resultMask = surface(Arena.mapWidth, Arena.mapHeight).getContext("2d");
+const backgroundMask = surface(Arena.mapWidth, Arena.mapHeight).getContext("2d");
+const backgroundMaskPixels = backgroundMask.createImageData(Arena.mapWidth, Arena.mapHeight);
 const addBot = $("#add-bot");
 const removeBot = $("#remove-bot");
 const liveInvite = $("#copy-live-invite");
@@ -117,6 +119,8 @@ let polling = false;
 let roomRevision = 0;
 let lanRound = null;
 let previousClaims = "";
+let revealMapVersion = -1;
+let nextRevealMap = 0;
 let previousPortrait = "";
 let previousScores = "";
 let previousStatus = "";
@@ -800,17 +804,22 @@ function renderResultBackground() {
   resultPhoto.hidden = masked;
   resultReveal.hidden = !masked;
   if (!masked || !resultPhoto.naturalWidth) return;
-  const mask = game.mask || territoryMask;
-  const pixels = resultMask.createImageData(Arena.mapWidth, Arena.mapHeight);
-  for (let i = 0; i < mask.length; i++) pixels.data[i * 4 + 3] = mask[i] ? 255 : 0;
-  resultMask.putImageData(pixels, 0, 0);
   resultReveal.width = resultPhoto.naturalWidth;
   resultReveal.height = resultPhoto.naturalHeight;
-  const context = resultReveal.getContext("2d");
-  context.drawImage(resultPhoto, 0, 0);
+  drawRevealedPhoto(resultReveal.getContext("2d"));
+}
+
+function drawRevealedPhoto(context) {
+  const mask = game.mask || territoryMask;
+  const alpha = backgroundMaskPixels.data;
+  for (let i = 0; i < mask.length; i++) alpha[i * 4 + 3] = mask[i] ? 255 : 0;
+  backgroundMask.putImageData(backgroundMaskPixels, 0, 0);
+  const { width, height } = context.canvas;
+  context.drawImage(resultPhoto, 0, 0, width, height);
   context.globalCompositeOperation = "destination-in";
   context.imageSmoothingEnabled = false;
-  context.drawImage(resultMask.canvas, 0, 0, resultReveal.width, resultReveal.height);
+  context.drawImage(backgroundMask.canvas, 0, 0, width, height);
+  context.imageSmoothingEnabled = true;
   context.globalCompositeOperation = "source-over";
 }
 
@@ -859,7 +868,7 @@ function playerName(player) {
   return player.bot ? "봇 " + player.id : player.name || "플레이어 " + player.id;
 }
 
-function paintTerrain() {
+function paintTerrain(now) {
   const percentage = game.winner && game.finishReason !== "timeout" ? 100 : Math.floor(game.revealed / Arena.size * 100);
   if (previousAmount !== percentage) {
     previousAmount = percentage;
@@ -873,6 +882,11 @@ function paintTerrain() {
     if (!game.winner) {
       drawTerritories(game.mask || territoryMask, game.players);
     }
+  }
+  if (!game.winner && resultPhoto.naturalWidth && revealMapVersion !== game.ownershipVersion && now >= nextRevealMap) {
+    drawRevealedPhoto(revealMap);
+    revealMapVersion = game.ownershipVersion;
+    nextRevealMap = now + 125;
   }
 }
 
@@ -897,6 +911,8 @@ function changeMode(value) {
   clearInput();
   lastFacing = null;
   previousClaims = "";
+  revealMapVersion = -1;
+  nextRevealMap = 0;
   previousScores = "";
   previousStatus = "";
   celebrationStartedAt = null;
@@ -946,6 +962,8 @@ function updateRoom(room) {
     seenDeaths.length = deathBursts.length = 0;
     zoneCue = null;
     previousClaims = "";
+    revealMapVersion = -1;
+    nextRevealMap = 0;
   }
   if (room.game.maskRuns) {
     let offset = 0;
@@ -1373,7 +1391,7 @@ function animate(now) {
     nextPoll = Math.max(now, nextPoll + interval);
     poll();
   }
-  if (game && !waitingForStart()) paintTerrain();
+  if (game && !waitingForStart()) paintTerrain(now);
   const frame = now * runFps / 1000 % spriteFrames;
   if ((mode === "setup" || profileDialog.open) && !playerSetup.hidden && atlasReady) {
     const spriteKey = [selectedTint, reduceMotion.matches ? 0 : Math.floor(frame)].join();
