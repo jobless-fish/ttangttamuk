@@ -427,16 +427,6 @@ body[data-static-host] .static-host-note {
   color: var(--muted);
   font-size: .875rem;
 }
-.peer-fields { display: grid; gap: 8px; min-width: 0; }
-.peer-fields textarea {
-  width: 100%;
-  resize: vertical;
-  padding: 8px;
-  border: 1px solid var(--line);
-  background: #fffaf0;
-  color: inherit;
-  font: .8rem var(--mono);
-}
 .player-setup {
   width: min(100%, 360px);
   display: grid;

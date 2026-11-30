@@ -84,7 +84,8 @@ let setupKind = "local";
 let roomId = null;
 const staticHost = document.body.hasAttribute("data-static-host");
 const peerSession = staticHost ? PeerRoom.session() : null;
-const inviteId = staticHost ? new URLSearchParams(location.hash.slice(1)).get("join")
+const inviteId = staticHost ? (new URLSearchParams(location.search).get("join")
+  || new URLSearchParams(location.hash.slice(1)).get("join"))
   : new URLSearchParams(location.search).get("room");
 let setupAttempt = 0;
 let backgroundReady = false;
@@ -627,7 +628,6 @@ function updateMatchInfo() {
     setText($("#waiting-count"), game.players.filter(player => !player.bot).length + " / " + game.players.length + "명");
     startLan.hidden = !host;
     $("#room-invite").hidden = staticHost && !host;
-    $("#peer-host-controls").hidden = !staticHost || !host;
     if (!starting) setText($("#waiting-status"), host ? "준비되면 시작하기를 누르세요." : "방장이 시작할 때까지 기다리는 중입니다.");
     renderWaitingRoom();
     return;
@@ -841,7 +841,6 @@ function openSetup(kind) {
   $("#player-setup").hidden = false;
   $("#setup-title").textContent = label;
   $("#confirm-setup").textContent = kind === "local" ? "경기 시작" : label;
-  $("#peer-answer-panel").hidden = true;
   showMessage("");
   $("#player-name").focus();
 }
@@ -868,8 +867,12 @@ const nameField = $("#player-name");
 try { nameField.value = localStorage.getItem("ttang-name") || ""; } catch { /* Storage is optional. */ }
 if (inviteId) openSetup("join");
 
-$("#player-setup").addEventListener("submit", async event => {
+$("#player-setup").addEventListener("submit", event => {
   event.preventDefault();
+  submitSetup();
+});
+
+async function submitSetup() {
   if (joining) return;
   const name = Arena.playerName(nameField.value);
   try { localStorage.setItem("ttang-name", name); } catch { /* Storage is optional. */ }
@@ -886,39 +889,37 @@ $("#player-setup").addEventListener("submit", async event => {
   const attempt = ++setupAttempt;
   $("#confirm-setup").disabled = true;
   $("#back-menu").disabled = !peerSession || setupKind !== "join";
-  showMessage("");
+  const joiningByInvite = setupKind === "join";
+  showMessage(peerSession ? (joiningByInvite ? "방장에게 연결하는 중입니다." : "방을 만드는 중입니다.") : "");
   try {
-    const joiningByInvite = setupKind === "join";
     const player = { room: joiningByInvite ? inviteId : null, tint: selectedTint, name };
     let entry;
     if (!peerSession) entry = await post(joiningByInvite ? "/api/join" : "/api/create", player);
-    else if (!joiningByInvite) entry = peerSession.create(player);
-    else entry = await peerSession.join(inviteId, player, answer => {
-      if (attempt !== setupAttempt) return;
-      $("#peer-answer-code").value = answer;
-      $("#peer-answer-panel").hidden = false;
-      showMessage("응답 코드를 방장에게 보내 주세요. 방장이 코드를 붙여넣으면 연결됩니다.");
-    });
+    else entry = await (joiningByInvite ? peerSession.join(inviteId, player) : peerSession.create(player));
     if (attempt !== setupAttempt) return;
     token = entry.token;
     roomId = entry.room;
     myId = entry.id;
     setText($("#room-code"), roomId);
-    if (!peerSession) {
+    if (peerSession && entry.inviteId) {
+      const invite = new URL(location.href);
+      invite.hash = "";
+      invite.search = "";
+      invite.searchParams.set("join", entry.inviteId);
+      $("#invite-link").value = invite.href;
+    } else if (!peerSession) {
       const invite = new URL("/", location.href);
       if (entry.address && ["localhost", "127.0.0.1", "[::1]"].includes(invite.hostname)) invite.hostname = entry.address;
       invite.searchParams.set("room", roomId);
       $("#invite-link").value = invite.href;
     }
-    $("#copy-invite").disabled = Boolean(peerSession);
-    setText($("#invite-status"), "");
+    setText($("#invite-status"), entry.inviteId ? "이 링크 하나로 친구들을 초대할 수 있어요." : "");
     const room = await post("/api/state", { token });
     if (attempt !== setupAttempt) return;
     updateRoom(room);
     changeMode("lan");
     nextPoll = performance.now();
     $("#waiting-title").focus();
-    if (peerSession && !joiningByInvite) makePeerInvite();
   } catch (error) {
     if (attempt !== setupAttempt) return;
     if (peerSession) peerSession.close();
@@ -933,7 +934,7 @@ $("#player-setup").addEventListener("submit", async event => {
       $("#back-menu").disabled = false;
     }
   }
-});
+}
 
 $("#copy-invite").addEventListener("click", async () => {
   const link = $("#invite-link");
@@ -944,67 +945,6 @@ $("#copy-invite").addEventListener("click", async () => {
     link.focus();
     link.select();
     setText($("#invite-status"), "선택된 링크를 복사해 주세요.");
-  }
-});
-
-$("#copy-peer-answer").addEventListener("click", async () => {
-  const answer = $("#peer-answer-code");
-  try {
-    await navigator.clipboard.writeText(answer.value);
-    showMessage("응답 코드를 복사했습니다. 방장에게 보내 주세요.");
-  } catch {
-    answer.focus();
-    answer.select();
-  }
-});
-
-async function makePeerInvite() {
-  const requestToken = token;
-  const generate = $("#new-peer-invite");
-  const accept = $("#accept-peer");
-  const response = $("#peer-answer-input");
-  generate.disabled = accept.disabled = true;
-  $("#copy-invite").disabled = true;
-  $("#invite-link").value = response.value = "";
-  setText($("#invite-status"), "초대 링크를 만드는 중입니다.");
-  try {
-    const code = await peerSession.invite();
-    if (token !== requestToken) return;
-    const invite = new URL(location.href);
-    invite.search = "";
-    invite.hash = "join=" + code;
-    $("#invite-link").value = invite.href;
-    $("#copy-invite").disabled = false;
-    accept.disabled = false;
-    setText($("#invite-status"), "링크를 한 명에게 보내고, 받을 응답 코드를 아래에 붙여넣으세요.");
-  } catch (error) {
-    if (token === requestToken) setText($("#invite-status"), error.message);
-  } finally {
-    if (token === requestToken) generate.disabled = false;
-  }
-}
-
-$("#new-peer-invite").addEventListener("click", makePeerInvite);
-$("#accept-peer").addEventListener("click", async () => {
-  const requestToken = token;
-  const accept = $("#accept-peer");
-  const generate = $("#new-peer-invite");
-  const response = $("#peer-answer-input");
-  if (!response.value.trim()) { response.focus(); return; }
-  accept.disabled = generate.disabled = true;
-  setText($("#invite-status"), "친구 브라우저와 연결하는 중입니다.");
-  try {
-    await peerSession.accept(response.value.trim());
-    if (token !== requestToken) return;
-    $("#invite-link").value = response.value = "";
-    $("#copy-invite").disabled = true;
-    setText($("#invite-status"), "연결됐습니다. 다음 친구는 새 링크로 초대하세요.");
-  } catch (error) {
-    if (token !== requestToken) return;
-    accept.disabled = false;
-    setText($("#invite-status"), error.message);
-  } finally {
-    if (token === requestToken) generate.disabled = false;
   }
 });
 
@@ -1229,3 +1169,4 @@ document.addEventListener("visibilitychange", () => {
 });
 requestAnimationFrame(animate);
 
+if (peerSession && inviteId) submitSetup();

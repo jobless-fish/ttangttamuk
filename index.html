@@ -57,11 +57,6 @@
           </div>
 
       <p id="lobby-message" role="status" hidden></p>
-      <div id="peer-answer-panel" class="peer-fields" hidden>
-        <label for="peer-answer-code">방장에게 보낼 응답 코드</label>
-        <textarea id="peer-answer-code" rows="3" readonly></textarea>
-        <button id="copy-peer-answer" class="pixel-button" type="button">응답 코드 복사</button>
-      </div>
       <button id="confirm-setup" class="pixel-button primary" type="submit"></button>
     </form>
   </main>
@@ -79,12 +74,6 @@
           <label for="invite-link">방 초대 링크</label>
           <input id="invite-link" type="url" readonly>
           <button class="pixel-button" id="copy-invite" type="button">링크 복사</button>
-          <div id="peer-host-controls" class="peer-fields" hidden>
-            <button class="pixel-button" id="new-peer-invite" type="button">개별 초대 링크 만들기</button>
-            <label for="peer-answer-input">친구가 보낸 응답 코드</label>
-            <textarea id="peer-answer-input" rows="3" maxlength="48000"></textarea>
-            <button class="pixel-button" id="accept-peer" type="button" disabled>친구 연결하기</button>
-          </div>
           <p id="invite-status" role="status"></p>
         </div>
         <div class="waiting-actions">

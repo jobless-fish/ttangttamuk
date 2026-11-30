@@ -1,90 +1,92 @@
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { EventEmitter } = require("node:events");
 const Arena = require("../arena.js");
 const PeerRoom = require("../peer-room.js");
 
-class MemoryChannel extends EventTarget {
-  readyState = "connecting";
-  bufferedAmount = 0;
+class MemoryChannel extends EventEmitter {
+  open = false;
+  closed = false;
+
+  constructor(label) {
+    super();
+    this.label = label;
+  }
 
   send(data) {
-    if (this.readyState !== "open") throw new Error("Channel is closed");
+    if (!this.open) throw new Error("Channel is closed");
     setImmediate(() => {
-      if (this.other.readyState === "open") this.other.dispatchEvent(new MessageEvent("message", { data }));
+      if (this.other.open) this.other.emit("data", data);
     });
   }
 
   close() {
-    for (const channel of [this, this.other].filter(Boolean)) {
-      if (channel.readyState === "closed") continue;
-      channel.readyState = "closed";
-      channel.dispatchEvent(new Event("close"));
+    for (const channel of [this, this.other]) {
+      if (channel.closed) continue;
+      channel.closed = true;
+      channel.open = false;
+      channel.emit("close");
     }
   }
 }
 
-test("manual WebRTC offer and answer connect a guest to the host game", async () => {
+test("the same invite automatically connects friends to the host game", async () => {
   const known = new Map();
-  let index = 0;
-  class MemoryPeer extends EventTarget {
-    id = ++index;
-    iceGatheringState = "new";
-    connectionState = "new";
+  class MemoryPeer extends EventEmitter {
+    connections = [];
 
-    constructor() {
+    constructor(id) {
       super();
-      known.set(this.id, this);
+      this.id = id;
+      known.set(id, this);
+      queueMicrotask(() => { this.open = true; this.emit("open"); });
     }
 
-    createDataChannel() { return (this.channel = new MemoryChannel()); }
-    description(type) { return { type, sdp: `v=0\r\nm=application mock\r\na=peer:${this.id}\r\n` }; }
-    async createOffer() { return this.description("offer"); }
-    async createAnswer() { return this.description("answer"); }
-    async setLocalDescription(description) {
-      this.localDescription = description;
-      this.iceGatheringState = "complete";
-      this.dispatchEvent(new Event("icegatheringstatechange"));
-    }
-
-    async setRemoteDescription(description) {
-      if (description.type !== "answer") return;
-      const other = known.get(Number(description.sdp.match(/a=peer:(\d+)/)[1]));
-      const guestChannel = new MemoryChannel();
-      other.channel = guestChannel;
-      this.channel.other = guestChannel;
-      guestChannel.other = this.channel;
+    connect(id, { label }) {
+      const local = new MemoryChannel(label);
+      const incoming = new MemoryChannel(label);
+      local.other = incoming;
+      incoming.other = local;
+      this.connections.push(local);
       setImmediate(() => {
-        const event = new Event("datachannel");
-        event.channel = guestChannel;
-        other.dispatchEvent(event);
-        for (const channel of [this.channel, guestChannel]) {
-          channel.readyState = "open";
-          channel.dispatchEvent(new Event("open"));
+        const host = known.get(id);
+        if (!host) { this.emit("error", { type: "peer-unavailable" }); return; }
+        host.connections.push(incoming);
+        host.emit("connection", incoming);
+        for (const channel of [local, incoming]) {
+          if (channel.closed) continue;
+          channel.open = true;
+          channel.emit("open");
         }
       });
+      return local;
     }
 
-    close() { this.channel?.close(); }
+    disconnect() { known.delete(this.id); }
+    destroy() {
+      this.disconnect();
+      for (const channel of this.connections) channel.close();
+    }
   }
-  const previous = globalThis.RTCPeerConnection;
-  globalThis.RTCPeerConnection = MemoryPeer;
-  const host = PeerRoom.session();
-  const guest = PeerRoom.session();
+  const host = PeerRoom.session(MemoryPeer);
+  const guest = PeerRoom.session(MemoryPeer);
+  const other = PeerRoom.session(MemoryPeer);
+  const late = PeerRoom.session(MemoryPeer);
   try {
-    const owner = host.create({ name: "방장" });
-    const offer = await host.invite();
-    assert.match(offer, /^[A-Za-z0-9_-]+$/);
-    let answerReady;
-    const answer = new Promise(resolve => { answerReady = resolve; });
-    const joining = guest.join(offer, { name: "친구", tint: "#884466" }, answerReady);
-    await host.accept(await answer);
-    const friend = await joining;
-    assert.equal(friend.room, owner.room);
-    assert.equal(friend.id, 2);
-    assert.equal((await guest.request("/api/state", {})).started, false);
+    const owner = await host.create({ name: "방장" });
+    const friends = await Promise.all([
+      guest.join(owner.inviteId, { name: "친구", tint: "#884466" }),
+      other.join(owner.inviteId, {})
+    ]);
+    assert.deepEqual(friends.map(friend => friend.room), [owner.room, owner.room]);
+    assert.deepEqual(friends.map(friend => friend.id), [2, 3]);
+    const waiting = await guest.request("/api/state", {});
+    assert.equal(waiting.started, false);
+    assert.equal(waiting.game.players[2].name, "플레이어 3");
     await assert.rejects(guest.request("/api/start", { token: owner.token }), /방장만/);
     const start = await host.request("/api/start", {});
+    await assert.rejects(late.join(owner.inviteId, {}), /이미 시작/);
     const seen = await guest.request("/api/state", { direction: "east" });
     assert.equal(seen.started, true);
     assert.equal(seen.round, start.round);
@@ -96,10 +98,10 @@ test("manual WebRTC offer and answer connect a guest to the host game", async ()
     })).game.maskRuns, undefined);
     guest.close();
     assert.equal((await host.request("/api/state", {})).game.players[1].bot, true);
-  } finally {
-    guest.close();
     host.close();
-    globalThis.RTCPeerConnection = previous;
+    await assert.rejects(late.join(owner.inviteId, {}), /방을 찾을 수 없습니다/);
+  } finally {
+    for (const session of [late, other, guest, host]) session.close();
   }
 });
 
