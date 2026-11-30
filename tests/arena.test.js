@@ -160,6 +160,11 @@ test("two moving characters collide at the same time regardless of player ID", (
     Arena.advance(game);
     assert.equal(a.lastDeath, "crash");
     assert.equal(b.lastDeath, "crash");
+    assert.notEqual(a.deathEffect.id, b.deathEffect.id);
+    assert.equal(a.deathEffect.tick, game.tick);
+    assert.ok(a.deathEffect.x > 20 && b.deathEffect.x < 20.8);
+    assert.equal(a.deathEffect.y, 20);
+    assert.deepEqual(Arena.snapshot(game).players[a.id - 1].deathEffect, a.deathEffect);
   }
 });
 

@@ -1,5 +1,71 @@
 "use strict";
 
+const drawDeathBurst = (() => {
+  const blood = ["#9e202d", "#ba263d", "#e64247", "#711c29"];
+  const turn = Math.PI * 2;
+  const tiles = Array.from({ length: 12 }, (_, i) => ({ x: (i % 4) * 16, y: 16 + Math.floor(i / 4) * 16 }));
+
+  return function drawDeathBurst(ctx, x, y, size, age, seed, texture, column, row, still) {
+    const progress = age / (still ? 240 : 660);
+    if (progress < 0 || progress >= 1) return;
+    const t = still ? .25 : progress;
+    const speed = 1 - (1 - t) ** 2;
+    const originY = y - size * .28;
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+
+    if (!still && t < .22) {
+      ctx.globalAlpha = (1 - t / .22) * .62;
+      ctx.strokeStyle = "#ff9e82";
+      ctx.lineWidth = Math.max(2, size * .028);
+      ctx.beginPath();
+      ctx.arc(x, originY, size * (.17 + t * 2.2), 0, turn);
+      ctx.stroke();
+    }
+
+    for (let i = 0; i < (still ? 10 : 34); i++) {
+      const angle = i * 2.39996 + seed;
+      const variation = ((i * 31 + seed * 7) % 79) / 79;
+      const spread = size * (.32 + variation * .95) * speed;
+      const dx = Math.cos(angle) * spread;
+      const dy = Math.sin(angle) * spread + size * .36 * t * t;
+      const dot = Math.max(2, size * (.027 + variation * .055) * (1 - t * .52));
+      ctx.globalAlpha = 1 - progress ** 2;
+      ctx.fillStyle = blood[i % blood.length];
+      if (i % 5 === 0 && !still) {
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.lineWidth = dot * .68;
+        ctx.beginPath();
+        ctx.moveTo(x + dx * .74, originY + dy * .74);
+        ctx.lineTo(x + dx, originY + dy);
+        ctx.stroke();
+      }
+      ctx.fillRect(Math.round(x + dx), Math.round(originY + dy), dot, dot);
+    }
+
+    ctx.globalAlpha = 1 - progress ** 2;
+    for (const [i, tile] of tiles.entries()) {
+      const dx = (tile.x - 24) / 64;
+      const dy = (tile.y - 32) / 64;
+      const angle = Math.atan2(dy, dx) + Math.sin(i * 3 + seed) * .52;
+      const spread = size * speed * (.42 + (i % 5) * .075);
+      const px = x + dx * size + Math.cos(angle) * spread;
+      const py = originY + dy * size + Math.sin(angle) * spread + size * .45 * t * t;
+      const chunk = size / 4 * (1 - t * .27);
+      ctx.save();
+      ctx.translate(px, py);
+      if (!still) ctx.rotate(t * (i % 2 ? 4 : -4));
+      if (texture) ctx.drawImage(texture, column * 64 + tile.x, row * 64 + tile.y, 16, 16, -chunk / 2, -chunk / 2, chunk, chunk);
+      else {
+        ctx.fillStyle = blood[i % blood.length];
+        ctx.fillRect(-chunk * .25, -chunk * .25, chunk * .5, chunk * .5);
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  };
+})();
+
 const drawFireworks = (() => {
   const bursts = [
     [.20, .28, 60, "#f6bc58"], [.77, .30, 260, "#9ce5d0"],

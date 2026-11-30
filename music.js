@@ -17,6 +17,27 @@ const GameMusic = (() => {
     return buffer;
   }
 
+  function makeDeathSound(context) {
+    const { sampleRate } = context;
+    const buffer = context.createBuffer(1, Math.round(sampleRate * .28), sampleRate);
+    const samples = buffer.getChannelData(0);
+    let seed = 7529;
+    let low = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const t = i / sampleRate;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const noise = seed / 2147483648 - 1;
+      low += .28 * (noise - low);
+      const thump = Math.sin(2 * Math.PI * (39 * t + 2.6 * (1 - Math.exp(-t * 33))));
+      const crack = (noise - low) * Math.exp(-t * 36);
+      const attack = Math.min(1, t / .003);
+      const tail = Math.min(1, (samples.length - i - 1) / (sampleRate * .035));
+      const impact = thump * .54 * Math.exp(-t * 17) + low * .64 * Math.exp(-t * 20) + crack * .18;
+      samples[i] = impact * attack * tail * .84;
+    }
+    return buffer;
+  }
+
   function create(toggle) {
     let enabled = true;
     try { enabled = localStorage.getItem(preference) !== "off"; } catch { /* Storage is optional. */ }
@@ -25,6 +46,8 @@ const GameMusic = (() => {
     let buffer;
     let loading = false;
     let track;
+    let deathSound;
+    let lastDeathSoundAt = -Infinity;
 
     function updateButton() {
       toggle.setAttribute("aria-pressed", String(enabled));
@@ -76,7 +99,7 @@ const GameMusic = (() => {
     }
 
     function unlock(event) {
-      if (!enabled || !event.isTrusted) return;
+      if (!event.isTrusted) return;
       try {
         const Audio = window.AudioContext || window.webkitAudioContext;
         if (!Audio) return;
@@ -101,6 +124,19 @@ const GameMusic = (() => {
     updateButton();
 
     return {
+      playDeath(level) {
+        if (!active || document.hidden || context?.state !== "running" || context.currentTime - lastDeathSoundAt < .075) return;
+        lastDeathSoundAt = context.currentTime;
+        deathSound ??= makeDeathSound(context);
+        const source = context.createBufferSource();
+        const gain = context.createGain();
+        source.buffer = deathSound;
+        gain.gain.value = level;
+        source.connect(gain);
+        gain.connect(context.destination);
+        source.onended = () => { source.disconnect(); gain.disconnect(); };
+        source.start();
+      },
       setActive(value) {
         if (active === value) return;
         active = value;

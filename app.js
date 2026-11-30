@@ -79,6 +79,8 @@ const sprites = new Map();
 const movement = [];
 const visibleScales = [];
 const runFrames = [];
+const seenDeaths = [];
+const deathBursts = [];
 const scoreRows = new Map();
 const waitingRoom = $("#waiting-room");
 const waitingSlots = [];
@@ -519,7 +521,49 @@ function drawMatch(players, now) {
   }
   drawPlayer(players[myId - 1], now, spriteScale, nameplates);
   board.resetTransform();
+  paintDeathEffects(now, spriteScale);
   drawNameplates(nameplates);
+}
+
+function syncDeathEffects(now, show = true) {
+  let soundLevel = 0;
+  for (const player of game.players) {
+    const effect = player.deathEffect;
+    const index = player.id - 1;
+    if (!effect || effect.id === seenDeaths[index]) continue;
+    seenDeaths[index] = effect.id;
+    if (!show || (game.tick - effect.tick) * Arena.tickMs > 420) continue;
+    const mine = player.id === myId;
+    const x = effect.x * cellSize;
+    const y = effect.y * cellSize;
+    const size = (mine ? 96 : 72) * effect.scale;
+    deathBursts.push({ ...effect, x, y, size, born: now, frame: Math.floor(runFrames[index] ?? 0) });
+    if (mine) soundLevel = .74;
+    else if (cameraX !== -1 && x >= cameraX && x <= cameraX + viewWidth && y >= cameraY && y <= cameraY + viewHeight) {
+      soundLevel = Math.max(soundLevel, .33);
+    }
+  }
+  if (soundLevel) music.playDeath(soundLevel);
+}
+
+function paintDeathEffects(now, spriteScale) {
+  const duration = reduceMotion.matches ? 240 : 660;
+  for (let i = deathBursts.length - 1; i >= 0; i--) {
+    const effect = deathBursts[i];
+    const age = now - effect.born;
+    if (age >= duration) {
+      deathBursts.splice(i, 1);
+      continue;
+    }
+    const x = (effect.x - cameraX) * cameraZoom;
+    const y = (effect.y - cameraY) * cameraZoom;
+    const size = effect.size * spriteScale;
+    const margin = size * 2;
+    if (x < -margin || x > canvas.width + margin || y < -margin || y > canvas.height + margin) continue;
+    const texture = atlasReady ? spriteSheet(effect.tint) : null;
+    drawDeathBurst(board, x, y, size, age, effect.id, texture, effect.frame,
+      Math.max(0, spriteRows.indexOf(effect.direction)), reduceMotion.matches);
+  }
 }
 
 function drawPlayer(player, now, spriteScale, nameplates) {
@@ -862,7 +906,9 @@ function changeMode(value) {
   movement.length = 0;
   visibleScales.length = 0;
   runFrames.length = 0;
+  seenDeaths.length = deathBursts.length = 0;
   if (game) updateMovement(performance.now());
+  if (game) syncDeathEffects(performance.now(), false);
   updateMatchInfo();
 }
 
@@ -892,10 +938,12 @@ async function post(path, data) {
 }
 
 function updateRoom(room) {
-  if (lanRound !== room.round || (game && room.game.tick < game.tick)) {
+  const newRound = lanRound !== room.round || (game && room.game.tick < game.tick);
+  if (newRound) {
     movement.length = 0;
     visibleScales.length = 0;
     runFrames.length = 0;
+    seenDeaths.length = deathBursts.length = 0;
     zoneCue = null;
     previousClaims = "";
   }
@@ -914,7 +962,11 @@ function updateRoom(room) {
   lanRound = room.round;
   hostId = room.host;
   lanStarted = room.started;
-  if (lanStarted) updateMovement(performance.now());
+  if (lanStarted) {
+    const now = performance.now();
+    syncDeathEffects(now, !newRound && mode === "lan" && !game.winner);
+    updateMovement(now);
+  }
   updateMatchInfo();
   if (wasWaiting && lanStarted) {
     closeProfile();
@@ -1308,7 +1360,10 @@ function animate(now) {
     nextTick = Math.max(nextTick, now - Arena.tickMs * 2);
     while (nextTick <= now && game.winner === null) {
       Arena.advance(game, now - localStartedAt);
-      if (!game.winner) updateMovement(nextTick);
+      if (!game.winner) {
+        syncDeathEffects(now);
+        updateMovement(nextTick);
+      }
       nextTick += Arena.tickMs;
     }
     updateMatchInfo();

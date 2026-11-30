@@ -140,6 +140,7 @@
     const game = {
       owners: new Uint8Array(size), mask: new Uint8Array(mapWidth * mapHeight), covered: 0,
       players: [], revealed: 0, ownershipVersion: 0, tick: 0, elapsedMs: 0, winner: null, finishReason: null, finale: null,
+      nextDeathId: 0,
       random, redZone: null, nextRedZone: 15_000 + random() * 7000
     };
     game.players = initialSpawns(random).map(([x, y], index) => ({
@@ -147,7 +148,7 @@
       active: !roster || roster.includes(index + 1),
       direction: "south", input: null, color: palette[index], tint: palette[index],
       x: x + 0.5, y: y + 0.5, bot: true, score: 0, area: 0,
-      bounds: [mapWidth, mapHeight, -1, -1], trail: [], moving: false, delay: 0, aliveTicks: 0, lastDeath: null,
+      bounds: [mapWidth, mapHeight, -1, -1], trail: [], moving: false, delay: 0, aliveTicks: 0, lastDeath: null, deathEffect: null,
       inputBoost: false, boosting: false,
       boostSpent: 0, boostLocked: false
     }));
@@ -168,6 +169,7 @@
     const player = game.players[id - 1];
     if (player.active === active) return;
     respawn(game, player, null);
+    player.deathEffect = null;
     player.active = active;
     player.bot = true;
     player.name = "";
@@ -193,7 +195,13 @@
     setSlot(game, id, add);
   }
 
-  function respawn(game, player, reason) {
+  function respawn(game, player, reason, x = player.x, y = player.y) {
+    if (reason) {
+      player.deathEffect = {
+        id: ++game.nextDeathId, tick: game.tick, x, y, direction: player.direction,
+        tint: player.tint, scale: characterScale(player)
+      };
+    }
     player.trail.length = 0;
     const [left, top, right, bottom] = player.bounds;
     for (let y = top; y <= bottom; y++) {
@@ -635,10 +643,13 @@
           instant.set(owner, reason);
         }
       }
-      for (const [player, reason] of instant) defeated.set(player, reason);
+      for (const [player, reason] of instant) defeated.set(player, { reason, time: events[start].time });
       start = end;
     }
-    for (const [player, reason] of defeated) respawn(game, player, reason);
+    for (const [player, { reason, time }] of defeated) {
+      const move = planned.get(player);
+      respawn(game, player, reason, player.x + (move?.dx ?? 0) * time, player.y + (move?.dy ?? 0) * time);
+    }
     for (const move of moves) {
       if (!defeated.has(move.player)) applyMove(game, move);
     }
@@ -768,7 +779,7 @@
       players: game.players.map(player => ({
         id: player.id, cell: player.cell, x: player.x, y: player.y, direction: player.direction, color: player.color, tint: player.tint,
         active: player.active, bot: player.bot, name: player.name, score: player.score, trail: player.trail, moving: player.moving, delay: player.delay,
-        aliveTicks: player.aliveTicks, lastDeath: player.lastDeath,
+        aliveTicks: player.aliveTicks, lastDeath: player.lastDeath, deathEffect: player.deathEffect,
         boostSpent: player.boostSpent, boosting: player.boosting, boostLocked: player.boostLocked
       }))
     };
