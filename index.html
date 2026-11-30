@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f1eadb">
+  <title>땅따묵</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="arena.js"></script>
+  <script defer src="peer-room.js"></script>
+  <script defer src="explosion-fx.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body data-scene="setup">
+  <header class="site-header" hidden>
+    <div class="shell masthead">
+      <a class="brand" href="index.html">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        땅따묵
+      </a>
+      <span id="mode-label">로비</span>
+    </div>
+  </header>
+
+  <main id="lobby" class="lobby-shell">
+    <section id="main-menu" class="main-menu" aria-labelledby="game-title">
+      <h1 id="game-title" tabindex="-1">
+        <span class="visually-hidden">땅따묵</span>
+        <svg class="title-art" viewBox="0 -40 3300 1280" aria-hidden="true">
+          <g style="--letter:0;--ink:#486866"><path class="title-glyph" pathLength="1" transform="translate(150 975) scale(5 -5)" d="M48 0H32V32H48V48H144V32H160V0H144V-16H48ZM128 0V32H64V0ZM128 160H160V128H176V112H160V64H128ZM16 80H0V160H96V144H80V80H112V64H16ZM48 80V144H32V80Z"/><g class="title-burst" transform="translate(650 565)"><rect x="-25" y="-25" width="50" height="50" style="--dx:0px;--dy:-590px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:455px;--dy:-455px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:620px;--dy:0px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:475px;--dy:455px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:0px;--dy:590px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:-455px;--dy:455px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:-620px;--dy:0px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:-455px;--dy:-455px"/></g></g>
+          <g style="--letter:1;--ink:#9c503d"><path class="title-glyph" pathLength="1" transform="translate(1150 975) scale(5 -5)" d="M128 160H160V112H176V96H160V-16H128ZM16 48H0V160H96V144H80V48H112V32H16ZM48 48V144H32V48Z"/><g class="title-burst" transform="translate(1650 565)"><rect x="-25" y="-25" width="50" height="50" style="--dx:0px;--dy:-590px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:455px;--dy:-455px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:620px;--dy:0px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:475px;--dy:455px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:0px;--dy:590px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:-455px;--dy:455px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:-620px;--dy:0px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:-455px;--dy:-455px"/></g></g>
+          <g style="--letter:2;--ink:#6a704f"><path class="title-glyph" pathLength="1" transform="translate(2150 975) scale(5 -5)" d="M112 32H16V48H144V-16H112ZM64 64H0V80H160V64H96V48H64ZM32 112H16V160H144V96H32ZM112 112V144H48V112Z"/><g class="title-burst" transform="translate(2650 565)"><rect x="-25" y="-25" width="50" height="50" style="--dx:0px;--dy:-590px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:455px;--dy:-455px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:620px;--dy:0px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:475px;--dy:455px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:0px;--dy:590px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:-455px;--dy:455px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:-620px;--dy:0px"/><rect x="-25" y="-25" width="50" height="50" style="--dx:-455px;--dy:-455px"/></g></g>
+        </svg>
+      </h1>
+      <div class="main-actions">
+        <button id="create-room" class="pixel-button primary" type="button">방 만들기</button>
+        <button class="pixel-button" id="local-game" type="button">싱글플레이</button>
+      </div>
+      <p class="static-host-note">멀티플레이는 방장의 브라우저가 진행합니다.</p>
+    </section>
+    <form id="player-setup" class="side-panel player-setup" hidden>
+      <button id="back-menu" class="pixel-button quiet" type="button">← 메인 화면</button>
+      <h1 id="setup-title"></h1>
+      <div class="portrait"><canvas id="character" width="64" height="64" aria-label="선택한 색상의 캐릭터"></canvas></div>
+      <label for="player-name">플레이어명</label>
+      <input id="player-name" name="playerName" maxlength="16" autocomplete="nickname" placeholder="플레이어" type="text">
+          <div class="color-picker">
+            <div class="color-header">
+              <label for="color-hue">캐릭터 색조</label>
+              <div class="color-picker-value">
+                <span id="color-sample" aria-hidden="true" hidden></span>
+                <output id="color-label" for="color-hue">원본</output>
+              </div>
+            </div>
+            <input id="color-hue" type="range" min="-1" max="359" value="-1" aria-describedby="color-help">
+            <p id="color-help">맨 왼쪽에서 원본 색으로 돌아갑니다.</p>
+          </div>
+
+      <p id="lobby-message" role="status" hidden></p>
+      <div id="peer-answer-panel" class="peer-fields" hidden>
+        <label for="peer-answer-code">방장에게 보낼 응답 코드</label>
+        <textarea id="peer-answer-code" rows="3" readonly></textarea>
+        <button id="copy-peer-answer" class="pixel-button" type="button">응답 코드 복사</button>
+      </div>
+      <button id="confirm-setup" class="pixel-button primary" type="submit"></button>
+    </form>
+  </main>
+
+  <main class="shell layout" hidden>
+    <section id="waiting-room" class="side-panel waiting-room" aria-labelledby="waiting-title" hidden>
+      <header class="waiting-header">
+        <h1 id="waiting-title" tabindex="-1">대기실</h1>
+        <span id="waiting-count" role="status"></span>
+      </header>
+      <ol id="waiting-slots" aria-label="참가 자리"></ol>
+      <footer class="waiting-footer">
+        <div id="room-invite">
+          <div class="room-code"><span>방 코드</span><strong id="room-code"></strong></div>
+          <label for="invite-link">방 초대 링크</label>
+          <input id="invite-link" type="url" readonly>
+          <button class="pixel-button" id="copy-invite" type="button">링크 복사</button>
+          <div id="peer-host-controls" class="peer-fields" hidden>
+            <button class="pixel-button" id="new-peer-invite" type="button">개별 초대 링크 만들기</button>
+            <label for="peer-answer-input">친구가 보낸 응답 코드</label>
+            <textarea id="peer-answer-input" rows="3" maxlength="48000"></textarea>
+            <button class="pixel-button" id="accept-peer" type="button" disabled>친구 연결하기</button>
+          </div>
+          <p id="invite-status" role="status"></p>
+        </div>
+        <div class="waiting-actions">
+          <p id="waiting-status" role="status"></p>
+          <button id="start-lan" class="pixel-button primary" type="button" hidden>시작하기</button>
+          <button class="pixel-button" id="leave-room" type="button">방 나가기</button>
+        </div>
+      </footer>
+    </section>
+    <section class="arena-panel" aria-labelledby="arena-title">
+      <div class="arena-heading">
+        <div>
+          <h1 id="arena-title" tabindex="-1">경기장</h1>
+          <p id="arena-caption">내 캐릭터 주변이 보입니다. 상대가 선을 끊으면 시작점으로 돌아갑니다.</p>
+        </div>
+        <div class="arena-tools">
+          <div class="progress-readout">
+            <div><span>배경 공개</span><output id="amount">0%</output></div>
+            <progress id="reveal-progress" value="0" max="100" aria-label="배경 공개율"></progress>
+          </div>
+          <div class="view-controls">
+            <button class="pixel-button" id="fullscreen" type="button" aria-pressed="false">전체 화면</button>
+            <span id="fps" aria-label="초당 프레임 수">— FPS</span>
+          </div>
+        </div>
+      </div>
+      <div class="frame">
+        <div class="board-stack">
+          <div class="world-map" aria-hidden="true">
+            <canvas id="terrain" width="960" height="720"></canvas>
+            <canvas id="territories" width="960" height="720"></canvas>
+          </div>
+          <canvas id="board" draggable="false" width="960" height="720" aria-label="내 캐릭터 주변 경기장"></canvas>
+          <details id="score-panel" class="score-overlay" open>
+            <summary aria-controls="scores">순위</summary>
+            <ol id="scores" class="scores" tabindex="0" aria-label="점령 칸 수 순위"></ol>
+          </details>
+          <div id="zone-warning" class="zone-warning" hidden>
+            <span id="zone-message" role="status"></span>
+            <span id="zone-time" aria-label="폭발 카운트다운"></span>
+            <span id="zone-alarm" aria-hidden="true" hidden><span>!</span></span>
+          </div>
+        </div>
+      </div>
+      <div class="match-bar" id="match-controls" hidden>
+        <div class="match-details">
+          <p id="match-status" role="status"></p>
+          <p id="finale-status" hidden></p>
+          <div id="survival" hidden>
+            <dl class="life-stats">
+              <div><dt>내 영토</dt><dd id="life-land">0칸</dd></div>
+              <div><dt>생존</dt><dd id="life-time">0초</dd></div>
+              <div><dt>크기</dt><dd id="life-size">100%</dd></div>
+              <div><dt>가속치</dt><dd id="life-boost">0초</dd></div>
+            </dl>
+            <p id="growth-detail"></p>
+          </div>
+        </div>
+        <button class="pixel-button" id="boost" type="button" aria-keyshortcuts="Space" title="누르고 있는 동안 가속">가속 · Space</button>
+        <button id="rematch" class="pixel-button primary" type="button" hidden>다시 플레이</button>
+        <button class="pixel-button" id="leave-game" type="button">로비로 돌아가기</button>
+      </div>
+    </section>
+
+  </main>
+</body>
+</html>
+
