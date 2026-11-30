@@ -14,6 +14,7 @@
   const contactEpsilon = 1e-8;
   const finaleArea = size * 0.99;
   const tickMs = 35;
+  const matchLimitMs = 180_000;
   const humanStep = tickMs / 105;
   const botStepTicks = 210 / tickMs;
   const boostCost = 0.5;
@@ -135,14 +136,15 @@
     return length > 0 && Number.isFinite(length) ? [x / length, y / length] : null;
   }
 
-  function create(random = Math.random) {
+  function create(random = Math.random, roster) {
     const game = {
       owners: new Uint8Array(size), mask: new Uint8Array(mapWidth * mapHeight), covered: 0,
-      players: [], revealed: 0, ownershipVersion: 0, tick: 0, winner: null, finale: null,
+      players: [], revealed: 0, ownershipVersion: 0, tick: 0, elapsedMs: 0, winner: null, finishReason: null, finale: null,
       random, redZone: null, nextRedZone: 15_000 + random() * 7000
     };
     game.players = initialSpawns(random).map(([x, y], index) => ({
       id: index + 1, cell: y * width + x,
+      active: !roster || roster.includes(index + 1),
       direction: "south", input: null, color: palette[index], tint: palette[index],
       x: x + 0.5, y: y + 0.5, bot: true, score: 0, area: 0,
       bounds: [mapWidth, mapHeight, -1, -1], trail: [], moving: false, delay: 0, aliveTicks: 0, lastDeath: null,
@@ -150,12 +152,45 @@
       boostSpent: 0, boostLocked: false
     }));
     for (const player of game.players) {
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) claimCell(game, player.cell + dy * width + dx, player.id);
-      }
+      if (player.active) claimStartingLand(game, player);
     }
     updateArea(game);
     return game;
+  }
+
+  function claimStartingLand(game, player) {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) claimCell(game, player.cell + dy * width + dx, player.id);
+    }
+  }
+
+  function setSlot(game, id, active, late = false) {
+    const player = game.players[id - 1];
+    if (player.active === active) return;
+    respawn(game, player, null);
+    player.active = active;
+    player.bot = true;
+    player.name = "";
+    player.input = null;
+    player.inputBoost = false;
+    player.color = player.tint = palette[id - 1];
+    player.spawnOnOwned = late;
+    if (active && late) {
+      player.delay = placeRespawn(game, player) ? 0 : 1;
+    } else if (active) {
+      claimStartingLand(game, player);
+      player.delay = 0;
+      player.respawning = false;
+    }
+    updateArea(game);
+  }
+
+  function changeBot(game, bots, add) {
+    const id = add ? game.players.find(player => !player.active)?.id : [...bots].at(-1);
+    if (!id) throw new Error(add ? "빈자리가 없습니다." : "뺄 봇이 없습니다.");
+    if (add) bots.add(id);
+    else bots.delete(id);
+    setSlot(game, id, add);
   }
 
   function respawn(game, player, reason) {
@@ -178,7 +213,7 @@
   }
 
   function placeRespawn(game, player) {
-    const threats = game.players.filter(other => other !== player && !other.delay);
+    const threats = game.players.filter(other => other.active && other !== player && !other.delay);
     const warning = game.redZone?.phase === "warning" ? game.redZone : null;
     const isSafe = cell => {
       const x = cell % width + 0.5;
@@ -209,6 +244,14 @@
       }
     }
     if (cell < 0 && !game.owners[player.cell] && isSafe(player.cell)) cell = player.cell;
+    if (cell < 0 && player.spawnOnOwned) {
+      const offset = Math.floor(game.random() * size);
+      for (let step = 0; step < size; step++) {
+        const choice = (offset + step) % size;
+        if (isSafe(choice)) { cell = choice; break; }
+      }
+      if (cell >= 0) claimCell(game, cell, player.id);
+    }
     if (cell < 0) return false;
     const x0 = cell % width * detail;
     const y0 = Math.floor(cell / width) * detail;
@@ -221,6 +264,7 @@
     player.x = cell % width + 0.5;
     player.y = Math.floor(cell / width) + 0.5;
     player.respawning = false;
+    player.spawnOnOwned = false;
     return true;
   }
 
@@ -361,7 +405,7 @@
       if (Math.abs(x - col - 0.5) < 0.23 && Math.abs(y - row - 0.5) < 0.23) blocked.add(row * width + col);
     }
     for (const other of game.players) {
-      if (other === player || other.delay) continue;
+      if (!other.active || other === player || other.delay) continue;
       blocked.add(other.cell);
       if (!leader && other.bot) {
         for (const [x, y] of other.trail) blocked.add(Math.floor(y) * width + Math.floor(x));
@@ -386,16 +430,14 @@
     const canFinish = game.redZone?.phase !== "warning";
     const outOfTime = previous && (game.tick - previous.started) * tickMs >= finaleLimitMs;
     if (outOfTime && canFinish) {
-      game.winner = game.players.reduce((top, player) => player.score > top.score ? player : top,
-        game.players[previous.leader - 1]).id;
+      game.winner = rankPlayers(game.players, previous.leader)[0].id;
       return;
     }
     if (game.revealed < finaleArea) {
       if (previous) previous.defendedSince = null;
       return;
     }
-    const leader = game.players.reduce((top, player) => player.score > top.score ? player : top,
-      game.players[(previous?.leader || 1) - 1]);
+    const leader = rankPlayers(game.players, previous?.leader)[0];
     if (!previous) {
       game.finale = { leader: leader.id, score: leader.score, started: game.tick, defendedSince: game.tick };
       return;
@@ -623,18 +665,30 @@
     player.moving = true;
   }
 
-  function advance(game) {
+  function rankPlayers(players, preferredId) {
+    return players.filter(player => player.active).sort((a, b) => b.score - a.score ||
+      Number(b.id === preferredId) - Number(a.id === preferredId) || a.id - b.id);
+  }
+
+  function advance(game, elapsedMs = (game.tick + 1) * tickMs) {
     if (game.winner !== null) return;
+    game.elapsedMs = Math.max(game.elapsedMs, Math.min(matchLimitMs, elapsedMs));
+    if (game.elapsedMs === matchLimitMs) {
+      game.finishReason = "timeout";
+      game.winner = rankPlayers(game.players, game.finale?.leader)[0].id;
+      return;
+    }
     game.tick++;
     updateRedZone(game);
-    for (const player of game.players) {
+    const players = game.players.filter(player => player.active);
+    for (const player of players) {
       if (!player.delay) player.aliveTicks++;
     }
     const moves = [];
     const followUps = [];
     const reservedBotCells = new Set();
-    const activePlayers = game.players.filter(player => !player.delay);
-    for (const player of game.players) {
+    const activePlayers = players.filter(player => !player.delay);
+    for (const player of players) {
       if (player.bot && (game.tick + (player.id % 2) * (botStepTicks / 2)) % botStepTicks) continue;
       player.moving = false;
       player.boosting = false;
@@ -709,10 +763,11 @@
     }
     return {
       maskRuns: sendMask ? game.maskRuns : undefined, revealed: game.revealed, ownershipVersion: game.ownershipVersion,
-      tick: game.tick, winner: game.winner, finale: game.finale, redZone: game.redZone,
+      tick: game.tick, elapsedMs: game.elapsedMs, winner: game.winner, finishReason: game.finishReason,
+      finale: game.finale, redZone: game.redZone,
       players: game.players.map(player => ({
         id: player.id, cell: player.cell, x: player.x, y: player.y, direction: player.direction, color: player.color, tint: player.tint,
-        bot: player.bot, name: player.name, score: player.score, trail: player.trail, moving: player.moving, delay: player.delay,
+        active: player.active, bot: player.bot, name: player.name, score: player.score, trail: player.trail, moving: player.moving, delay: player.delay,
         aliveTicks: player.aliveTicks, lastDeath: player.lastDeath,
         boostSpent: player.boostSpent, boosting: player.boosting, boostLocked: player.boostLocked
       }))
@@ -721,8 +776,8 @@
 
   const arena = {
     width, height, size, tickMs, botStepTicks, palette, directions, steps, survivalSeconds, boostSeconds, characterScale,
-    defenseMs, finaleLimitMs, finaleArea, bodyRadius, trailRadius,
-    isColor, playerName, combineDirections, steer, detail, mapWidth, mapHeight, create, advance, setHuman, setProfile, snapshot
+    defenseMs, finaleLimitMs, finaleArea, matchLimitMs, bodyRadius, trailRadius, rankPlayers,
+    isColor, playerName, combineDirections, steer, detail, mapWidth, mapHeight, create, advance, changeBot, setSlot, setHuman, setProfile, snapshot
   };
   if (typeof module === "object" && module.exports) module.exports = arena;
   else window.Arena = arena;

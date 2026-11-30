@@ -29,7 +29,7 @@ function createRoom() {
   do {
     id = Array.from({ length: 6 }, () => codeAlphabet[randomInt(codeAlphabet.length)]).join("");
   } while (rooms.has(id));
-  const room = { id, hostToken: randomUUID(), clients: new Map(), game: Arena.create(), started: false, round: 0 };
+  const room = { id, hostToken: randomUUID(), clients: new Map(), bots: new Set(), game: Arena.create(undefined, []), started: false, startedAt: 0, round: 0 };
   rooms.set(room.id, room);
   return room;
 }
@@ -72,16 +72,14 @@ function refreshRoom(room) {
     player.inputBoost = false;
     if (idleMs < 20_000) continue;
     clients.delete(token);
-    player.bot = true;
-    player.tint = Arena.palette[player.id - 1];
-    player.color = player.tint;
+    if (game.winner === null) Arena.setSlot(game, client.id, false);
   }
 }
 
 setInterval(() => {
   for (const room of rooms.values()) {
     refreshRoom(room);
-    if (rooms.has(room.id) && room.started) Arena.advance(room.game);
+    if (rooms.has(room.id) && room.started) Arena.advance(room.game, performance.now() - room.startedAt);
   }
 }, Arena.tickMs);
 
@@ -96,7 +94,7 @@ createServer(async (request, response) => {
       return;
     }
 
-    if (request.method === "POST" && ["/api/create", "/api/join", "/api/state", "/api/leave", "/api/start", "/api/profile"].includes(path)) {
+    if (request.method === "POST" && ["/api/create", "/api/join", "/api/state", "/api/leave", "/api/start", "/api/profile", "/api/bot"].includes(path)) {
       const body = await readBody(request);
       const creating = path === "/api/create";
       const { remoteAddress, localAddress } = request.socket;
@@ -105,18 +103,18 @@ createServer(async (request, response) => {
       }
       const code = typeof body.room === "string" ? body.room.trim().toUpperCase() : "";
       const room = creating ? createRoom() : rooms.get(code);
-      if (!room) return reply(response, 404, { error: "방을 찾을 수 없습니다. 초대 링크를 다시 확인하세요." });
+      if (!room) return reply(response, 404, { error: "방이 없습니다. 방장에게 새 초대 링크를 받아 주세요." });
       const { clients } = room;
       if (path === "/api/create" || path === "/api/join") {
-        if (room.started) return reply(response, 409, { error: "이미 시작한 경기입니다." });
-        const used = new Set([...clients.values()].map(client => client.id));
-        const slot = room.game.players.find(player => !used.has(player.id) && player.id === body.slot)
-          || room.game.players.find(player => !used.has(player.id));
+        if (room.game.winner !== null) return reply(response, 409, { error: "경기가 끝났습니다. 방장이 새 경기를 시작하면 다시 참가해 주세요." });
+        const slot = room.game.players.find(player => !player.active && player.id === body.slot)
+          || room.game.players.find(player => !player.active);
         if (!slot) return reply(response, 409, { error: "경기장이 가득 찼습니다." });
         const token = creating ? room.hostToken : randomUUID();
         const tint = Arena.isColor(body.tint) ? body.tint : null;
         const name = Arena.playerName(body.name);
         clients.set(token, { id: slot.id, tint, name, seen: Date.now() });
+        Arena.setSlot(room.game, slot.id, true, room.started);
         Arena.setHuman(room.game, slot.id, tint, name);
         return reply(response, 200, { token, id: slot.id, room: room.id, address: lanAddress() });
       }
@@ -124,8 +122,14 @@ createServer(async (request, response) => {
       const client = clients.get(body.token);
       if (!client) return reply(response, 401, { error: "경기장 연결이 만료되었습니다. 다시 입장하세요." });
       client.seen = Date.now();
+      if (path === "/api/bot") {
+        if (body.token !== room.hostToken || room.started) return reply(response, 403, { error: "대기실에서 방장만 봇을 바꿀 수 있습니다." });
+        try { Arena.changeBot(room.game, room.bots, body.add === true); }
+        catch (error) { return reply(response, 409, { error: error.message }); }
+        return reply(response, 200, {});
+      }
       if (path === "/api/profile") {
-        if (room.started) return reply(response, 409, { error: "경기가 시작되기 전에만 이름과 색상을 바꿀 수 있습니다." });
+        if (room.game.winner !== null) return reply(response, 409, { error: "경기가 끝났습니다." });
         client.name = Arena.playerName(body.name);
         client.tint = Arena.isColor(body.tint) ? body.tint : null;
         Arena.setProfile(room.game, client.id, client.tint, client.name);
@@ -141,10 +145,11 @@ createServer(async (request, response) => {
         if (body.token !== room.hostToken || (room.started && room.game.winner === null)) {
           return reply(response, 403, { error: "대기실 호스트가 경기를 시작할 수 있습니다." });
         }
-        room.game = Arena.create();
+        room.game = Arena.create(undefined, [...room.bots, ...[...clients.values()].map(player => player.id)]);
         room.round++;
         for (const { id, tint, name } of clients.values()) Arena.setHuman(room.game, id, tint, name);
         room.started = true;
+        room.startedAt = performance.now();
       }
       const player = room.game.players[client.id - 1];
       player.input = Arena.steer(body.direction) || (Arena.steps.includes(body.direction) ? body.direction : null);

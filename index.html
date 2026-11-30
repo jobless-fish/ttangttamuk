@@ -78,6 +78,8 @@
         </div>
         <div class="waiting-actions">
           <p id="waiting-status" role="status"></p>
+          <button class="pixel-button" id="add-bot" type="button" hidden>봇 추가</button>
+          <button class="pixel-button" id="remove-bot" type="button" hidden>봇 빼기</button>
           <button class="pixel-button" id="edit-profile" type="button">이름·색상 변경</button>
           <button id="start-lan" class="pixel-button primary" type="button" hidden>시작하기</button>
           <button class="pixel-button" id="leave-room" type="button">방 나가기</button>
@@ -95,6 +97,7 @@
           <div class="progress-readout">
             <div><span>배경 공개</span><output id="amount">0%</output></div>
             <progress id="reveal-progress" value="0" max="100" aria-label="배경 공개율"></progress>
+            <div><span>남은 시간</span><time id="match-clock">3:00</time></div>
           </div>
           <div class="view-controls">
             <button class="pixel-button" id="fullscreen" type="button" aria-pressed="false">전체 화면</button>
@@ -108,8 +111,13 @@
             <canvas id="terrain" width="960" height="720"></canvas>
             <canvas id="territories" width="960" height="720"></canvas>
           </div>
-          <img class="result-background" src="assets/background.jpg?v=2" alt="경기 완료로 공개된 배경">
+          <img id="result-photo" class="result-background" src="assets/background.jpg?v=2" alt="경기 완료로 공개된 배경">
+          <canvas id="result-reveal" class="result-background" aria-label="점령한 영역만 공개된 배경" hidden></canvas>
           <canvas id="board" draggable="false" width="960" height="720" aria-label="내 캐릭터 주변 경기장"></canvas>
+          <section id="result-podium" class="result-podium side-panel" aria-labelledby="result-title" hidden>
+            <h2 id="result-title">최종 순위</h2>
+            <ol id="result-ranks" class="scores"></ol>
+          </section>
           <details id="score-panel" class="score-overlay" open>
             <summary aria-controls="scores">순위</summary>
             <ol id="scores" class="scores" tabindex="0" aria-label="점령 칸 수 순위"></ol>
@@ -136,6 +144,8 @@
           </div>
         </div>
         <button class="pixel-button" id="boost" type="button" aria-keyshortcuts="Space" title="누르고 있는 동안 가속">가속 · Space</button>
+        <button class="pixel-button" id="edit-live-profile" type="button" hidden>이름·색상 변경</button>
+        <button class="pixel-button" id="copy-live-invite" type="button" hidden>초대 링크 복사</button>
         <button id="rematch" class="pixel-button primary" type="button" hidden>다시 플레이</button>
         <button class="pixel-button" id="leave-game" type="button">로비로 돌아가기</button>
       </div>

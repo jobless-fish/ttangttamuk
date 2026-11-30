@@ -84,6 +84,13 @@ test("the same invite automatically connects friends to the host game", async ()
     const waiting = await guest.request("/api/state", {});
     assert.equal(waiting.started, false);
     assert.equal(waiting.game.players[2].name, "플레이어 3");
+    assert.equal(waiting.game.players.filter(player => player.active && player.bot).length, 0);
+    await assert.rejects(guest.request("/api/bot", { add: true }), /방장만/);
+    await host.request("/api/bot", { add: true });
+    assert.equal((await guest.request("/api/state", {})).game.players[3].active, true);
+    await host.request("/api/bot", { add: false });
+    assert.equal((await guest.request("/api/state", {})).game.players[3].active, false);
+    await host.request("/api/bot", { add: true });
     await guest.request("/api/profile", { id: owner.id, name: "  새 이름  ", tint: "#448866" });
     const profiles = (await other.request("/api/state", {})).game.players;
     assert.equal(profiles[0].name, "방장");
@@ -96,8 +103,6 @@ test("the same invite automatically connects friends to the host game", async ()
     assert.equal(original.color, Arena.palette[2]);
     await assert.rejects(guest.request("/api/start", { token: owner.token }), /방장만/);
     const start = await host.request("/api/start", {});
-    await assert.rejects(guest.request("/api/profile", { name: "경기 중 변경" }), /경기가 시작되기 전에만/);
-    await assert.rejects(late.join(owner.inviteId, {}), /이미 시작/);
     const seen = await guest.request("/api/state", { direction: "east" });
     assert.equal(seen.started, true);
     assert.equal(seen.round, start.round);
@@ -107,13 +112,49 @@ test("the same invite automatically connects friends to the host game", async ()
     assert.equal((await guest.request("/api/state", {
       round: seen.round, maskVersion: seen.game.ownershipVersion
     })).game.maskRuns, undefined);
+    assert.equal(seen.game.players.filter(player => player.active && player.bot).length, 1);
+    const newPlayer = await late.join(owner.inviteId, { name: "늦은 친구" });
+    assert.equal(newPlayer.id, 5);
+    await late.request("/api/profile", { name: "경기 중 변경" });
+    const ongoing = await late.request("/api/state", {});
+    assert.equal(ongoing.game.players[4].name, "경기 중 변경");
+    assert.equal(ongoing.game.players[4].active, true);
+    assert.ok(ongoing.game.players[4].score > 0);
+    assert.equal(ongoing.round, start.round);
     guest.close();
-    assert.equal((await host.request("/api/state", {})).game.players[1].bot, true);
+    const vacant = (await host.request("/api/state", {})).game.players[1];
+    assert.equal(vacant.active, false);
+    assert.equal(vacant.score, 0);
     host.close();
-    await assert.rejects(late.join(owner.inviteId, {}), /방을 찾을 수 없습니다/);
+    await assert.rejects(late.request("/api/state", {}), /방이 없습니다/);
+    await assert.rejects(late.join(owner.inviteId, {}), /방이 없습니다/);
   } finally {
     for (const session of [late, other, guest, host]) session.close();
   }
+});
+
+test("the three minute wall-clock limit closes the game without revealing uncaptured land", () => {
+  let time = 1000;
+  const room = PeerRoom.createHostRoom(() => time);
+  room.handle(room.host, "/api/join", { name: "방장" });
+  room.handle(room.host, "/api/bot", { add: true });
+  const start = room.handle(room.host, "/api/start");
+  time += Arena.matchLimitMs - 1;
+  room.tick();
+  const almost = room.handle(room.host, "/api/state");
+  assert.equal(almost.game.winner, null);
+  time++;
+  room.tick();
+  const result = room.handle(room.host, "/api/state", { round: start.round, maskVersion: almost.game.ownershipVersion });
+  assert.equal(result.game.finishReason, "timeout");
+  assert.equal(result.game.elapsedMs, 180000);
+  assert.equal(result.game.tick, almost.game.tick);
+  assert.equal(result.game.revealed, almost.game.revealed);
+  assert.equal(result.game.maskRuns, undefined);
+  assert.ok(result.game.revealed < Arena.size);
+  assert.equal(Arena.rankPlayers(result.game.players, result.game.winner).length, 2);
+  assert.throws(() => room.handle({}, "/api/join"), /경기가 끝났습니다/);
+  assert.equal(room.handle(room.host, "/api/start").game.elapsedMs, 0);
 });
 
 test("host room handles fourteen participants and only the host can start", () => {

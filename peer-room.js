@@ -7,31 +7,30 @@ const PeerRoom = (() => {
   const label = "ttangttamuk-v2";
   const roomIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
   const signalingUnavailable = "초대 연결 서비스에 접속하지 못했습니다. 잠시 뒤 다시 시도해 주세요.";
-  const roomUnavailable = "방을 찾을 수 없습니다. 방장이 대기실을 열어 둔 상태인지 확인해 주세요.";
-  const disconnected = "방장과 연결이 끊겼습니다. 초대 링크를 다시 열어 참가하세요.";
+  const roomUnavailable = "방이 없습니다. 방장에게 새 초대 링크를 받아 주세요.";
 
   function createHostRoom(now = Date.now) {
     const code = Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => alphabet[byte % alphabet.length]).join("");
     const host = {};
     const clients = new Map();
-    let game = engine.create();
+    const bots = new Set();
+    let game = engine.create(undefined, []);
     let started = false;
+    let startedAt;
     let round = 0;
 
     function remove(key) {
       const client = clients.get(key);
       if (!client) return;
       clients.delete(key);
-      const player = game.players[client.id - 1];
-      player.input = null;
-      player.inputBoost = false;
-      player.bot = true;
-      player.tint = player.color = engine.palette[client.id - 1];
+      if (game.winner !== null) return;
+      engine.setSlot(game, client.id, false);
     }
 
     function tick() {
+      const time = now();
       for (const [key, client] of clients) {
-        const idle = now() - client.seen;
+        const idle = time - client.seen;
         const player = game.players[client.id - 1];
         if (idle >= 600) {
           player.input = null;
@@ -39,26 +38,32 @@ const PeerRoom = (() => {
         }
         if (key !== host && idle >= 20_000) remove(key);
       }
-      if (started) engine.advance(game);
+      if (started) engine.advance(game, time - startedAt);
     }
 
     function handle(key, path, data = {}) {
       if (path === "/api/join") {
-        if (started) throw new Error("이미 시작된 방입니다.");
+        if (game.winner !== null) throw new Error("경기가 끝났습니다. 방장이 새 경기를 시작하면 다시 참가해 주세요.");
         if (clients.has(key)) throw new Error("이미 참가한 플레이어입니다.");
-        const used = new Set([...clients.values()].map(client => client.id));
-        const slot = game.players.find(player => !used.has(player.id));
+        const slot = game.players.find(player => !player.active);
         if (!slot) throw new Error("방이 가득 찼습니다.");
         const name = engine.playerName(data.name);
         const tint = engine.isColor(data.tint) ? data.tint : null;
         clients.set(key, { id: slot.id, tint, name, seen: now() });
+        engine.setSlot(game, slot.id, true, started);
         engine.setHuman(game, slot.id, tint, name);
         return { token: code, room: code, id: slot.id };
       }
       const client = clients.get(key);
       if (!client) throw new Error("이 방에 먼저 참가해 주세요.");
+      client.seen = now();
+      if (path === "/api/bot") {
+        if (key !== host || started) throw new Error("대기실에서 방장만 봇을 바꿀 수 있습니다.");
+        engine.changeBot(game, bots, data.add === true);
+        return {};
+      }
       if (path === "/api/profile") {
-        if (started) throw new Error("경기가 시작되기 전에만 이름과 색상을 바꿀 수 있습니다.");
+        if (game.winner !== null) throw new Error("경기가 끝났습니다.");
         client.name = engine.playerName(data.name);
         client.tint = engine.isColor(data.tint) ? data.tint : null;
         engine.setProfile(game, client.id, client.tint, client.name);
@@ -70,14 +75,14 @@ const PeerRoom = (() => {
       }
       if (path === "/api/start") {
         if (key !== host || (started && game.winner === null)) throw new Error("방장만 경기를 시작할 수 있습니다.");
-        game = engine.create();
+        game = engine.create(undefined, [...bots, ...[...clients.values()].map(player => player.id)]);
         round++;
         started = true;
+        startedAt = now();
         for (const { id, tint, name } of clients.values()) engine.setHuman(game, id, tint, name);
       } else if (path !== "/api/state") {
         throw new Error("지원하지 않는 요청입니다.");
       }
-      client.seen = now();
       const player = game.players[client.id - 1];
       player.input = engine.steer(data.direction) || (engine.steps.includes(data.direction) ? data.direction : null);
       player.inputBoost = data.boost === true;
@@ -162,7 +167,7 @@ const PeerRoom = (() => {
       else request.resolve(packet.value);
     }
     channel.once("close", () => {
-      for (const id of requests.keys()) settle(id, { error: disconnected });
+      for (const id of requests.keys()) settle(id, { error: roomUnavailable });
     });
     channel.on("data", data => {
       if (typeof data !== "string" || (data[0] !== "0" && data[0] !== "1")) return;
@@ -177,12 +182,12 @@ const PeerRoom = (() => {
       } finally { buffer = ""; }
     });
     return (path, data) => new Promise((resolve, reject) => {
-      if (!channel.open) { reject(new Error(disconnected)); return; }
+      if (!channel.open) { reject(new Error(roomUnavailable)); return; }
       const id = ++sequence;
-      const timer = setTimeout(() => settle(id, { error: disconnected }), 6000);
+      const timer = setTimeout(() => settle(id, { error: roomUnavailable }), 6000);
       requests.set(id, { resolve, reject, timer });
       try { channel.send(JSON.stringify({ id, path, data })); }
-      catch { settle(id, { error: disconnected }); }
+      catch { settle(id, { error: roomUnavailable }); }
     });
   }
 
@@ -248,7 +253,7 @@ const PeerRoom = (() => {
           await waitUntilOpen(endpoint, signal, 12_000, signalingUnavailable);
           const channel = endpoint.connect("ttang-" + inviteId, { label, reliable: true, serialization: "raw" });
           if (!channel) throw new Error(roomUnavailable);
-          await waitUntilOpen(channel, signal, 15_000, "방장에게 연결하지 못했습니다. 방이 열려 있는지 확인해 주세요.", endpoint);
+          await waitUntilOpen(channel, signal, 15_000, "방장에게 연결하지 못했습니다. 네트워크를 확인하고 다시 시도해 주세요.", endpoint);
           channel.on("error", () => channel.close());
           remote = remoteChannel(channel);
           const entry = await remote("/api/join", data);
@@ -262,7 +267,7 @@ const PeerRoom = (() => {
       request(path, data) {
         if (room) return room.handle(room.host, path, data);
         if (remote) return remote(path, data);
-        throw new Error(disconnected);
+        throw new Error(roomUnavailable);
       },
       close
     };

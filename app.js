@@ -18,6 +18,16 @@ const lifeBoost = $("#life-boost");
 const growthDetail = $("#growth-detail");
 const boostControl = $("#boost");
 const finaleStatus = $("#finale-status");
+const matchClock = $("#match-clock");
+const resultPhoto = $("#result-photo");
+const resultReveal = $("#result-reveal");
+const resultPodium = $("#result-podium");
+const matchBar = $("#match-controls");
+const resultMask = surface(Arena.mapWidth, Arena.mapHeight).getContext("2d");
+const addBot = $("#add-bot");
+const removeBot = $("#remove-bot");
+const liveInvite = $("#copy-live-invite");
+const liveEdit = $("#edit-live-profile");
 const zoneWarning = $("#zone-warning");
 const zoneMessage = $("#zone-message");
 const zoneTime = $("#zone-time");
@@ -54,6 +64,9 @@ let viewportDirty = true;
 worldMap.style.width = worldWidth + "px";
 worldMap.style.height = worldHeight + "px";
 new ResizeObserver(() => { viewportDirty = true; }).observe(canvas);
+new ResizeObserver(() => {
+  if (!matchBar.hidden) arenaPanel.style.setProperty("--match-bar-height", matchBar.offsetHeight + "px");
+}).observe(matchBar);
 const spriteRows = ["south", "south-east", "east", "north-east", "north", "north-west", "west", "south-west"];
 const spriteFrames = 48;
 const runFps = 72;
@@ -93,6 +106,9 @@ const inviteId = staticHost ? (new URLSearchParams(location.search).get("join")
 let setupAttempt = 0;
 let atlasReady = false;
 let nextTick = 0;
+let localStartedAt = 0;
+let celebrationStartedAt = null;
+let changingBots = false;
 let nextPoll = 0;
 let polling = false;
 let roomRevision = 0;
@@ -333,6 +349,10 @@ function drawTerritories(mask, players) {
 function updateMovement(now) {
   for (const player of game.players) {
     const index = player.id - 1;
+    if (!player.active) {
+      movement[index] = visibleScales[index] = runFrames[index] = undefined;
+      continue;
+    }
     const current = movement[index];
     const x = player.x * cellSize;
     const y = player.y * cellSize;
@@ -494,7 +514,7 @@ function drawMatch(players, now) {
   board.setTransform(spriteScale, 0, 0, spriteScale, 0, 0);
   const nameplates = [];
   for (const player of players) {
-    if (player.id !== myId) drawPlayer(player, now, spriteScale, nameplates);
+    if (player.active && player.id !== myId) drawPlayer(player, now, spriteScale, nameplates);
   }
   drawPlayer(players[myId - 1], now, spriteScale, nameplates);
   board.resetTransform();
@@ -605,18 +625,18 @@ function renderWaitingRoom() {
       waitingSlots[index] = { item, figure, placeholder, name, host, draw: figure.getContext("2d") };
     }
     const slot = waitingSlots[index];
-    const isHost = !player.bot && player.id === hostId;
-    const isMe = !player.bot && player.id === myId;
-    const key = JSON.stringify([player.bot, player.name, player.tint, player.color, isHost, isMe, atlasReady]);
+    const isHost = player.active && player.id === hostId;
+    const isMe = player.active && player.id === myId;
+    const key = JSON.stringify([player.active, player.bot, player.name, player.tint, player.color, isHost, isMe, atlasReady]);
     if (key === slot.key) continue;
     slot.key = key;
-    slot.item.classList.toggle("occupied", !player.bot);
+    slot.item.classList.toggle("occupied", player.active);
     slot.item.classList.toggle("mine", isMe);
     slot.item.style.setProperty("--slot-color", player.color);
-    slot.name.textContent = player.bot ? "빈 자리" : playerName(player);
-    slot.name.title = player.bot ? "" : playerName(player);
+    slot.name.textContent = player.active ? playerName(player) : "빈 자리";
+    slot.name.title = player.active ? slot.name.textContent : "";
     slot.host.hidden = !isHost;
-    slot.figure.hidden = player.bot || !atlasReady;
+    slot.figure.hidden = !player.active || !atlasReady;
     slot.placeholder.hidden = !slot.figure.hidden;
     slot.draw.clearRect(0, 0, 64, 64);
     if (!slot.figure.hidden) drawSprite(slot.draw, player.tint, "south", "idle", 0, 0, 0, 64);
@@ -631,18 +651,26 @@ function updateMatchInfo() {
   arenaPanel.hidden = waiting;
   if (waiting) {
     const host = myId === hostId;
+    const occupied = game.players.filter(player => player.active);
     setText($("#mode-label"), staticHost ? "브라우저 멀티 대기실" : "LAN 대기실");
-    setText($("#waiting-count"), game.players.filter(player => !player.bot).length + " / " + game.players.length + "명");
+    setText($("#waiting-count"), occupied.length + " / " + game.players.length + "자리");
     startLan.hidden = !host;
+    addBot.hidden = removeBot.hidden = !host;
+    addBot.disabled = changingBots || occupied.length === game.players.length;
+    removeBot.disabled = changingBots || !occupied.some(player => player.bot);
     $("#room-invite").hidden = staticHost && !host;
-    if (!starting) setText($("#waiting-status"), host ? "준비되면 시작하기를 누르세요." : "방장이 시작할 때까지 기다리는 중입니다.");
     renderWaitingRoom();
     return;
   }
   const leader = game.finale?.leader;
-  const signature = leader + "|" + game.players.map(player => [player.score, player.color, player.bot, player.name].join(",")).join("|");
   const winner = game.winner;
+  const timedOut = game.finishReason === "timeout";
+  const signature = [leader, winner, ...game.players.map(player => [player.active, player.score, player.color, player.bot, player.name].join(","))].join("|");
   const host = mode === "lan" && myId === hostId;
+  const seconds = winner ? 0 : Math.max(0, Math.ceil((Arena.matchLimitMs - game.elapsedMs) / 1000));
+  setText(matchClock, Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0"));
+  liveInvite.hidden = !host || Boolean(winner);
+  liveEdit.hidden = mode !== "lan" || Boolean(winner);
   const showSurvival = !winner;
   survival.hidden = !showSurvival;
   if (showSurvival) updateSurvival(game.players[myId - 1]);
@@ -650,21 +678,32 @@ function updateMatchInfo() {
   const phase = winner ? "result" : game.finale ? "finale" : "playing";
   const statusKey = [winner, host, phase].join();
   if (previousStatus !== statusKey) {
+    const previousPhase = arenaPanel.dataset.phase;
     previousStatus = statusKey;
     arenaPanel.dataset.phase = phase;
     setText($("#mode-label"), mode === "local" ? "13봇 개인전" : staticHost ? "브라우저 멀티" : "LAN 경기");
     rematch.hidden = !winner || (mode === "lan" && !host);
     rematch.textContent = mode === "lan" ? "새 경기 시작" : "다시 플레이";
-    $("#match-status").textContent = winner ? (winner === myId ? "승리했습니다. 배경을 모두 공개했습니다."
+    $("#match-status").textContent = winner ? (timedOut ? "3분 종료 · 점령한 영역 공개"
       : playerName(game.players[winner - 1]) + " 승리 · 배경 전체 공개")
       : "누른 채 이동 · 놓으면 정지 · Space 가속 · 휠로 시점 조절";
     boostControl.hidden = Boolean(winner);
+    resultPodium.hidden = !winner;
+    if (winner) {
+      closeProfile();
+      $("#score-panel").open = false;
+      celebrationStartedAt = performance.now();
+      renderResultBackground();
+    } else if (previousPhase === "result") {
+      celebrationStartedAt = null;
+      $("#score-panel").open = true;
+    }
   }
   if (previousScores === signature) return;
   previousScores = signature;
-  const ordered = [...game.players].sort((a, b) => b.score - a.score ||
-    Number(b.id === leader) - Number(a.id === leader) || a.id - b.id);
-  const topScore = Math.max(1, ordered[0].score);
+  const ordered = Arena.rankPlayers(game.players, winner ?? leader);
+  if (winner) renderPodium(ordered);
+  const topScore = Math.max(1, ordered[0]?.score ?? 0);
   const rows = ordered.map((player, index) => {
     if (!scoreRows.has(player.id)) {
       const item = document.createElement("li");
@@ -682,11 +721,54 @@ function updateMatchInfo() {
     chip.style.backgroundColor = player.color;
     setText(rank, String(index + 1));
     setText(name, playerName(player));
-    setText(score, player.score.toFixed(1).replace(/\.0$/, "") + "칸");
+    setText(score, formatScore(player));
     return item;
   });
-  if (rows.some((row, index) => scoreList.children[index] !== row)) scoreList.replaceChildren(...rows);
+  if (rows.length !== scoreList.children.length || rows.some((row, index) => scoreList.children[index] !== row)) scoreList.replaceChildren(...rows);
 }
+
+function formatScore(player) {
+  return player.score.toFixed(1).replace(/\.0$/, "") + "칸";
+}
+
+function renderPodium(ordered) {
+  const rows = Array.from({ length: 3 }, (_, index) => {
+    const player = ordered[index];
+    const item = document.createElement("li");
+    const [rank, chip, name, score] = Array.from({ length: 4 }, () => document.createElement("span"));
+    [rank.className, chip.className, name.className, score.className] = ["score-rank", "score-chip", "score-name", "score-count"];
+    rank.textContent = (index + 1) + "위";
+    name.textContent = player ? playerName(player) : "—";
+    if (player) {
+      chip.style.backgroundColor = player.color;
+      score.textContent = formatScore(player);
+    }
+    item.append(rank, chip, name, score);
+    return item;
+  });
+  $("#result-ranks").replaceChildren(...rows);
+}
+
+function renderResultBackground() {
+  const masked = game?.finishReason === "timeout";
+  resultPhoto.hidden = masked;
+  resultReveal.hidden = !masked;
+  if (!masked || !resultPhoto.naturalWidth) return;
+  const mask = game.mask || territoryMask;
+  const pixels = resultMask.createImageData(Arena.mapWidth, Arena.mapHeight);
+  for (let i = 0; i < mask.length; i++) pixels.data[i * 4 + 3] = mask[i] ? 255 : 0;
+  resultMask.putImageData(pixels, 0, 0);
+  resultReveal.width = resultPhoto.naturalWidth;
+  resultReveal.height = resultPhoto.naturalHeight;
+  const context = resultReveal.getContext("2d");
+  context.drawImage(resultPhoto, 0, 0);
+  context.globalCompositeOperation = "destination-in";
+  context.imageSmoothingEnabled = false;
+  context.drawImage(resultMask.canvas, 0, 0, resultReveal.width, resultReveal.height);
+  context.globalCompositeOperation = "source-over";
+}
+
+resultPhoto.addEventListener("load", renderResultBackground);
 
 function updateFinaleInfo() {
   const finale = game.finale;
@@ -732,7 +814,7 @@ function playerName(player) {
 }
 
 function paintTerrain() {
-  const percentage = game.winner ? 100 : Math.floor(game.revealed / Arena.size * 100);
+  const percentage = game.winner && game.finishReason !== "timeout" ? 100 : Math.floor(game.revealed / Arena.size * 100);
   if (previousAmount !== percentage) {
     previousAmount = percentage;
     $("#amount").textContent = percentage + "%";
@@ -746,7 +828,6 @@ function paintTerrain() {
       drawTerritories(game.mask || territoryMask, game.players);
     }
   }
-
 }
 
 function showMessage(message) {
@@ -771,6 +852,7 @@ function changeMode(value) {
   previousClaims = "";
   previousScores = "";
   previousStatus = "";
+  celebrationStartedAt = null;
   viewportDirty = true;
   zoneCue = null;
   updateZoneWarning(null);
@@ -786,7 +868,8 @@ function startLocalGame() {
   myId = 1;
   Arena.setHuman(game, myId, selectedTint, $("#player-name").value);
   changeMode("local");
-  nextTick = performance.now() + Arena.tickMs;
+  localStartedAt = performance.now();
+  nextTick = localStartedAt + Arena.tickMs;
   $("#arena-title").focus();
 }
 
@@ -823,6 +906,8 @@ function updateRoom(room) {
   }
   const wasWaiting = waitingForStart();
   game = room.game;
+  game.elapsedMs ??= game.tick * Arena.tickMs;
+  for (const player of game.players) player.active ??= room.started || !player.bot;
   lanRound = room.round;
   hostId = room.host;
   lanStarted = room.started;
@@ -875,8 +960,9 @@ if (inviteId) openSetup("join");
 let previousProfile;
 let savingProfile = false;
 
-editProfile.addEventListener("click", () => {
-  if (!waitingForStart()) return;
+function openProfile() {
+  if (mode !== "lan" || game?.winner) return;
+  clearInput();
   previousProfile = { name: nameField.value, hue: Number(colorHue.value), placeholder: nameField.placeholder };
   nameField.placeholder = playerName(game.players[myId - 1]);
   profileDialog.append(playerSetup);
@@ -887,7 +973,10 @@ editProfile.addEventListener("click", () => {
   showMessage("");
   profileDialog.showModal();
   nameField.focus();
-});
+}
+
+editProfile.addEventListener("click", openProfile);
+liveEdit.addEventListener("click", openProfile);
 
 function closeProfile() {
   if (!profileDialog.open) return;
@@ -914,7 +1003,7 @@ playerSetup.addEventListener("submit", event => {
 });
 
 async function saveProfile() {
-  if (!waitingForStart() || savingProfile) return;
+  if (mode !== "lan" || game?.winner || savingProfile) return;
   const requestToken = token;
   const name = Arena.playerName(nameField.value);
   const hue = Number(colorHue.value);
@@ -988,7 +1077,8 @@ async function submitSetup() {
     updateRoom(room);
     changeMode("lan");
     nextPoll = performance.now();
-    $("#waiting-title").focus();
+    setText($("#waiting-status"), myId === room.host ? "준비되면 시작하기를 누르세요." : "방장이 시작할 때까지 기다리는 중입니다.");
+    $(room.started ? "#arena-title" : "#waiting-title").focus();
   } catch (error) {
     if (attempt !== setupAttempt) return;
     if (peerSession) peerSession.close();
@@ -1016,6 +1106,37 @@ $("#copy-invite").addEventListener("click", async () => {
     setText($("#invite-status"), "선택된 링크를 복사해 주세요.");
   }
 });
+
+liveInvite.addEventListener("click", async () => {
+  const link = $("#invite-link").value;
+  try {
+    await navigator.clipboard.writeText(link);
+    setText(liveInvite, "복사했습니다.");
+    setTimeout(() => setText(liveInvite, "초대 링크 복사"), 1500);
+  } catch {
+    window.prompt("초대 링크를 복사해 주세요.", link);
+  }
+});
+
+async function changeBot(add) {
+  if (!waitingForStart() || changingBots) return;
+  const requestToken = token;
+  changingBots = true;
+  addBot.disabled = removeBot.disabled = true;
+  try {
+    await post("/api/bot", { token: requestToken, add });
+    if (token === requestToken && waitingForStart()) {
+      setText($("#waiting-status"), add ? "봇을 추가했습니다." : "봇을 뺐습니다.");
+    }
+  } catch (error) {
+    if (token === requestToken && waitingForStart()) setText($("#waiting-status"), error.message);
+  } finally {
+    changingBots = false;
+  }
+}
+
+addBot.addEventListener("click", () => changeBot(true));
+removeBot.addEventListener("click", () => changeBot(false));
 
 startLan.addEventListener("click", () => startLanGame(startLan));
 
@@ -1122,7 +1243,7 @@ window.addEventListener("keydown", event => {
     updateFullscreenButton();
   }
   const playing = game && !game.winner && (mode === "local" || (mode === "lan" && lanStarted));
-  if (!playing || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (!playing || profileDialog.open || event.altKey || event.ctrlKey || event.metaKey) return;
   if (event.code === "Space") {
     event.preventDefault();
     boostKey = true;
@@ -1183,14 +1304,14 @@ function animate(now) {
     player.inputBoost = boostKey || boostPointer;
     nextTick = Math.max(nextTick, now - Arena.tickMs * 2);
     while (nextTick <= now && game.winner === null) {
-      Arena.advance(game);
-      updateMovement(nextTick);
+      Arena.advance(game, now - localStartedAt);
+      if (!game.winner) updateMovement(nextTick);
       nextTick += Arena.tickMs;
     }
     updateMatchInfo();
   }
   if (mode === "lan" && !polling && !starting && now >= nextPoll) {
-    const interval = waitingForStart() ? 140 : Arena.tickMs;
+    const interval = waitingForStart() || game.winner ? 140 : Arena.tickMs;
     nextPoll = Math.max(now, nextPoll + interval);
     poll();
   }
@@ -1217,6 +1338,12 @@ function animate(now) {
     cameraY = -1;
     updateZoneWarning(null);
     foregroundVisible = false;
+  }
+  if (game?.winner && celebrationStartedAt !== null) {
+    board.clearRect(0, 0, canvas.width, canvas.height);
+    const elapsed = now - celebrationStartedAt;
+    if (!reduceMotion.matches && elapsed < 2400) drawFireworks(board, canvas.width, canvas.height, elapsed);
+    else celebrationStartedAt = null;
   }
   if (fpsSince === null) fpsSince = now;
   else {

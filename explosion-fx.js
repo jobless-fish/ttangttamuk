@@ -1,5 +1,32 @@
 "use strict";
 
+const drawFireworks = (() => {
+  const bursts = [
+    [.20, .28, 60, "#f6bc58"], [.77, .30, 260, "#9ce5d0"],
+    [.51, .19, 560, "#ff9eac"], [.36, .45, 940, "#f5dd8f"],
+    [.70, .51, 1240, "#b9b9fa"], [.52, .33, 1580, "#fff0bd"]
+  ];
+  return function drawFireworks(ctx, width, height, elapsed) {
+    const spread = Math.min(width, height) * .14;
+    for (const [x, y, delay, color] of bursts) {
+      const t = (elapsed - delay) / 820;
+      if (t < 0 || t >= 1) continue;
+      const distance = 1 - (1 - t) ** 2;
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 1 - t ** 2;
+      for (let i = 0; i < 30; i++) {
+        const angle = i * Math.PI / 15 + delay;
+        const radius = spread * distance * (.58 + (i % 6) * .085);
+        const px = width * x + Math.cos(angle) * radius;
+        const py = height * y + Math.sin(angle) * radius + t * t * 34;
+        const size = i % 3 ? 3 : 5;
+        ctx.fillRect(px - size / 2, py - size / 2, size, size);
+      }
+    }
+    ctx.globalAlpha = 1;
+  };
+})();
+
 // Canvas adaptation of Binbun3D's CC0 VFXGroundExplosion_01.
 const groundExplosion = (() => {
   const primary = "#ff5f1c";
