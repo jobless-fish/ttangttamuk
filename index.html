@@ -78,11 +78,13 @@
         </div>
         <div class="waiting-actions">
           <p id="waiting-status" role="status"></p>
+          <button class="pixel-button" id="edit-profile" type="button">이름·색상 변경</button>
           <button id="start-lan" class="pixel-button primary" type="button" hidden>시작하기</button>
           <button class="pixel-button" id="leave-room" type="button">방 나가기</button>
         </div>
       </footer>
     </section>
+    <dialog id="profile-dialog" aria-labelledby="setup-title"></dialog>
     <section class="arena-panel" aria-labelledby="arena-title">
       <div class="arena-heading">
         <div>
@@ -106,6 +108,7 @@
             <canvas id="terrain" width="960" height="720"></canvas>
             <canvas id="territories" width="960" height="720"></canvas>
           </div>
+          <img class="result-background" src="assets/background.jpg?v=2" alt="경기 완료로 공개된 배경">
           <canvas id="board" draggable="false" width="960" height="720" aria-label="내 캐릭터 주변 경기장"></canvas>
           <details id="score-panel" class="score-overlay" open>
             <summary aria-controls="scores">순위</summary>

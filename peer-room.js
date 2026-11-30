@@ -57,6 +57,13 @@ const PeerRoom = (() => {
       }
       const client = clients.get(key);
       if (!client) throw new Error("이 방에 먼저 참가해 주세요.");
+      if (path === "/api/profile") {
+        if (started) throw new Error("경기가 시작되기 전에만 이름과 색상을 바꿀 수 있습니다.");
+        client.name = engine.playerName(data.name);
+        client.tint = engine.isColor(data.tint) ? data.tint : null;
+        engine.setProfile(game, client.id, client.tint, client.name);
+        return {};
+      }
       if (path === "/api/leave") {
         remove(key);
         return {};

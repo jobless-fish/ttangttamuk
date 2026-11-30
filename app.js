@@ -28,6 +28,9 @@ const rematch = $("#rematch");
 const colorHue = $("#color-hue");
 const colorLabel = $("#color-label");
 const colorSample = $("#color-sample");
+const playerSetup = $("#player-setup");
+const profileDialog = $("#profile-dialog");
+const editProfile = $("#edit-profile");
 const deathMessages = {
   "own-trail": "내 이동선에 닿아 탈락했습니다.",
   cut: "상대가 내 이동선을 끊어 탈락했습니다.",
@@ -36,6 +39,8 @@ const deathMessages = {
 const worldWidth = terrain.canvas.width;
 const worldHeight = terrain.canvas.height;
 const cellSize = worldWidth / Arena.width;
+terrain.fillStyle = "#e4e8e4";
+terrain.fillRect(0, 0, worldWidth, worldHeight);
 const baseZoom = Arena.width / 14;
 const minZoomFactor = 0.68;
 let cameraZoom = baseZoom;
@@ -55,8 +60,6 @@ const runFps = 72;
 const boostFps = 108;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const asset = new Image();
-const background = new Image();
-const original = surface(worldWidth, worldHeight);
 const claimed = $("#territories").getContext("2d");
 const sprites = new Map();
 const movement = [];
@@ -88,14 +91,12 @@ const inviteId = staticHost ? (new URLSearchParams(location.search).get("join")
   || new URLSearchParams(location.hash.slice(1)).get("join"))
   : new URLSearchParams(location.search).get("room");
 let setupAttempt = 0;
-let backgroundReady = false;
 let atlasReady = false;
 let nextTick = 0;
 let nextPoll = 0;
 let polling = false;
 let roomRevision = 0;
 let lanRound = null;
-let previousTerrain = "";
 let previousClaims = "";
 let previousPortrait = "";
 let previousScores = "";
@@ -225,6 +226,10 @@ function hueFromHex(hex) {
   return Math.round(sector * 60 + 360) % 360;
 }
 
+function saveHue(angle) {
+  try { localStorage.setItem("pixel-territory-color", String(angle)); } catch { /* Optional browser storage. */ }
+}
+
 function selectHue(hue) {
   const angle = Number.isFinite(hue) && hue >= 0 && hue < 360 ? Math.round(hue) % 360 : -1;
   selectedTint = angle < 0 ? null : tintFromHue(angle);
@@ -234,7 +239,7 @@ function selectHue(hue) {
   colorLabel.textContent = label;
   colorSample.hidden = !selectedTint;
   colorSample.style.backgroundColor = selectedTint || "";
-  try { localStorage.setItem("pixel-territory-color", String(angle)); } catch { /* Optional browser storage. */ }
+  if (!profileDialog.open) saveHue(angle);
 }
 
 try {
@@ -251,19 +256,6 @@ asset.addEventListener("load", () => {
 });
 asset.addEventListener("error", () => showMessage("캐릭터 이미지를 불러오지 못했습니다."));
 asset.src = "assets/teal-spritesheet_8dir.png";
-
-background.addEventListener("load", () => {
-  const draw = original.getContext("2d");
-  draw.fillStyle = "#a1acc2";
-  draw.fillRect(0, 0, original.width, original.height);
-  const width = original.height * background.width / background.height;
-  draw.filter = "saturate(0.72) brightness(1.08)";
-  draw.drawImage(background, (original.width - width) / 2, 0, width, original.height);
-  draw.filter = "none";
-  backgroundReady = true;
-});
-background.addEventListener("error", () => showMessage("경기장 배경 이미지를 불러오지 못했습니다."));
-background.src = "assets/background.jpg";
 
 function drawTerritories(mask, players) {
   const width = Arena.mapWidth, height = Arena.mapHeight;
@@ -318,13 +310,6 @@ function drawTerritories(mask, players) {
     const path = paths[player.id - 1];
     claimed.fillStyle = player.color + (player.id === myId ? "F2" : "C9");
     claimed.fill(path, "evenodd");
-    if (backgroundReady) {
-      claimed.save();
-      claimed.clip(path, "evenodd");
-      claimed.globalAlpha = 0.18;
-      claimed.drawImage(original, 0, 0);
-      claimed.restore();
-    }
   }
   const mine = paths[myId - 1];
   claimed.fillStyle = ownTerritoryPattern;
@@ -393,13 +378,6 @@ function followPlayer(now) {
   worldMap.style.transform = `translate(${-left * cameraZoom}px, ${-top * cameraZoom}px) scale(${cameraZoom})`;
 }
 
-function layoutResultMap() {
-  const zoom = Math.max(canvas.width / worldWidth, canvas.height / worldHeight);
-  const left = (canvas.width - worldWidth * zoom) / 2;
-  const top = (canvas.height - worldHeight * zoom) / 2;
-  worldMap.style.transform = `translate(${left}px, ${top}px) scale(${zoom})`;
-}
-
 function resizeViewport(now) {
   if (viewportDirty) {
     const width = canvas.clientWidth;
@@ -418,8 +396,7 @@ function resizeViewport(now) {
   viewWidth = width / cameraZoom;
   viewHeight = height / cameraZoom;
   cameraX = cameraY = -1;
-  if (game.winner) layoutResultMap();
-  else if (movement[myId - 1]) followPlayer(lastDrawTime);
+  if (!game.winner && movement[myId - 1]) followPlayer(lastDrawTime);
 }
 
 let zoneCue = null;
@@ -515,14 +492,16 @@ function drawMatch(players, now) {
   }
   const spriteScale = cameraZoom / baseZoom;
   board.setTransform(spriteScale, 0, 0, spriteScale, 0, 0);
+  const nameplates = [];
   for (const player of players) {
-    if (player.id !== myId) drawPlayer(player, now, spriteScale);
+    if (player.id !== myId) drawPlayer(player, now, spriteScale, nameplates);
   }
-  drawPlayer(players[myId - 1], now, spriteScale);
+  drawPlayer(players[myId - 1], now, spriteScale, nameplates);
   board.resetTransform();
+  drawNameplates(nameplates);
 }
 
-function drawPlayer(player, now, spriteScale) {
+function drawPlayer(player, now, spriteScale, nameplates) {
   const index = player.id - 1;
   if (player.delay) {
     visibleScales[index] = 1;
@@ -558,14 +537,42 @@ function drawPlayer(player, now, spriteScale) {
   const top = Math.max(-size * .18, y - size * .91);
   const facing = mine ? lastFacing || player.direction : player.direction;
   drawJellySprite(board, player.tint, facing, pose, runFrames[index] ?? 0, x, top, size, now);
-  if (mine) {
-    const labelY = y > size ? y - size : y + 8;
-    board.fillStyle = "#303229";
-    board.fillRect(x - 10, labelY, 20, 14);
-    board.fillStyle = "#fff";
-    board.font = "12px MulmaruMono, system-ui";
-    board.textAlign = "center";
-    board.fillText("나", x, labelY + 11);
+  if (!player.bot) nameplates.push({ name: playerName(player), x: x * spriteScale, y: top * spriteScale });
+}
+
+function drawNameplates(nameplates) {
+  const height = 22;
+  const gap = 4;
+  const maxWidth = Math.max(0, Math.min(190, canvas.width - gap * 2));
+  if (maxWidth <= 16 || canvas.height < height + gap * 2) return;
+  board.font = "bold 15px MulmaruMono, system-ui";
+  board.textAlign = "center";
+  board.textBaseline = "middle";
+  const placed = [];
+  for (const { name, x, y } of nameplates.reverse()) {
+    const width = Math.min(maxWidth, Math.ceil(board.measureText(name).width) + 16);
+    const left = Math.max(gap, Math.min(canvas.width - width - gap, x - width / 2));
+    const bottom = canvas.height - height - gap;
+    const preferred = Math.max(gap, Math.min(bottom, y - height - gap));
+    const overlaps = top => placed.some(badge => left < badge.right + gap && left + width + gap > badge.left &&
+      top < badge.top + height + gap && top + height + gap > badge.top);
+    let top = preferred;
+    for (let offset = height + gap; overlaps(top) && offset <= canvas.height; offset += height + gap) {
+      const above = preferred - offset;
+      const below = preferred + offset;
+      if (above >= gap && !overlaps(above)) top = above;
+      else if (below <= bottom && !overlaps(below)) top = below;
+    }
+    placed.push({ left, right: left + width, top });
+    board.beginPath();
+    board.roundRect(left, top, width, height, 5);
+    board.fillStyle = "#282622";
+    board.fill();
+    board.strokeStyle = "#fffaf0";
+    board.lineWidth = 1;
+    board.stroke();
+    board.fillStyle = "#fffaf0";
+    board.fillText(name, left + width / 2, top + height / 2 + 1, width - 16);
   }
 }
 
@@ -731,8 +738,7 @@ function paintTerrain() {
     $("#amount").textContent = percentage + "%";
     revealProgress.value = percentage;
   }
-  const full = percentage === 100;
-  const claimsKey = [backgroundReady, game.ownershipVersion, game.winner, previousScores].join("|");
+  const claimsKey = [game.ownershipVersion, game.winner, previousScores].join("|");
   if (claimsKey !== previousClaims) {
     previousClaims = claimsKey;
     claimed.clearRect(0, 0, worldWidth, worldHeight);
@@ -740,14 +746,7 @@ function paintTerrain() {
       drawTerritories(game.mask || territoryMask, game.players);
     }
   }
-  const terrainKey = full && backgroundReady ? "revealed" : "neutral";
-  if (terrainKey === previousTerrain) return;
-  previousTerrain = terrainKey;
-  if (terrainKey === "revealed") terrain.drawImage(original, 0, 0);
-  else {
-    terrain.fillStyle = "#e4e8e4";
-    terrain.fillRect(0, 0, worldWidth, worldHeight);
-  }
+
 }
 
 function showMessage(message) {
@@ -769,7 +768,6 @@ function changeMode(value) {
   if (setup) arenaPanel.dataset.phase = "lobby";
   clearInput();
   lastFacing = null;
-  previousTerrain = "";
   previousClaims = "";
   previousScores = "";
   previousStatus = "";
@@ -814,7 +812,6 @@ function updateRoom(room) {
     runFrames.length = 0;
     zoneCue = null;
     previousClaims = "";
-    previousTerrain = "";
   }
   if (room.game.maskRuns) {
     let offset = 0;
@@ -831,12 +828,16 @@ function updateRoom(room) {
   lanStarted = room.started;
   if (lanStarted) updateMovement(performance.now());
   updateMatchInfo();
-  if (wasWaiting && lanStarted) $("#arena-title").focus();
+  if (wasWaiting && lanStarted) {
+    closeProfile();
+    $("#arena-title").focus();
+  }
 }
 
 function openSetup(kind) {
   setupKind = kind;
   const label = { create: "방 만들기", local: "싱글플레이", join: "방 참가" }[kind];
+  $("#back-menu").textContent = "← 메인 화면";
   $("#main-menu").hidden = true;
   $("#player-setup").hidden = false;
   $("#setup-title").textContent = label;
@@ -854,6 +855,10 @@ function showMainMenu() {
 $("#create-room").addEventListener("click", () => openSetup("create"));
 $("#local-game").addEventListener("click", () => openSetup("local"));
 $("#back-menu").addEventListener("click", () => {
+  if (profileDialog.open) {
+    closeProfile();
+    return;
+  }
   if (joining && peerSession && setupKind === "join") {
     setupAttempt++;
     peerSession.close();
@@ -867,10 +872,74 @@ const nameField = $("#player-name");
 try { nameField.value = localStorage.getItem("ttang-name") || ""; } catch { /* Storage is optional. */ }
 if (inviteId) openSetup("join");
 
-$("#player-setup").addEventListener("submit", event => {
-  event.preventDefault();
-  submitSetup();
+let previousProfile;
+let savingProfile = false;
+
+editProfile.addEventListener("click", () => {
+  if (!waitingForStart()) return;
+  previousProfile = { name: nameField.value, hue: Number(colorHue.value), placeholder: nameField.placeholder };
+  nameField.placeholder = playerName(game.players[myId - 1]);
+  profileDialog.append(playerSetup);
+  playerSetup.hidden = false;
+  $("#setup-title").textContent = "이름·색상 변경";
+  $("#back-menu").textContent = "취소";
+  $("#confirm-setup").textContent = "저장";
+  showMessage("");
+  profileDialog.showModal();
+  nameField.focus();
 });
+
+function closeProfile() {
+  if (!profileDialog.open) return;
+  const draft = previousProfile;
+  nameField.value = draft.name;
+  nameField.placeholder = draft.placeholder;
+  selectHue(draft.hue);
+  previousProfile = null;
+  playerSetup.hidden = true;
+  profileDialog.close();
+  $("#lobby").append(playerSetup);
+  $("#back-menu").disabled = $("#confirm-setup").disabled = false;
+}
+
+profileDialog.addEventListener("cancel", event => {
+  event.preventDefault();
+  if (!savingProfile) closeProfile();
+});
+
+playerSetup.addEventListener("submit", event => {
+  event.preventDefault();
+  if (profileDialog.open) saveProfile();
+  else submitSetup();
+});
+
+async function saveProfile() {
+  if (!waitingForStart() || savingProfile) return;
+  const requestToken = token;
+  const name = Arena.playerName(nameField.value);
+  const hue = Number(colorHue.value);
+  const draft = previousProfile;
+  savingProfile = true;
+  $("#back-menu").disabled = $("#confirm-setup").disabled = true;
+  showMessage("저장 중입니다.");
+  try {
+    await post("/api/profile", { token: requestToken, name, tint: selectedTint });
+    if (token !== requestToken) return;
+    try { localStorage.setItem("ttang-name", name); } catch { /* Storage is optional. */ }
+    saveHue(hue);
+    draft.name = name;
+    draft.hue = hue;
+    closeProfile();
+    // The match can begin while the save response is in transit.
+    nameField.value = name;
+    selectHue(hue);
+  } catch (error) {
+    if (token === requestToken && profileDialog.open) showMessage(error.message);
+  } finally {
+    savingProfile = false;
+    if (profileDialog.open) $("#back-menu").disabled = $("#confirm-setup").disabled = false;
+  }
+}
 
 async function submitSetup() {
   if (joining) return;
@@ -970,6 +1039,7 @@ async function startLanGame(button) {
 }
 
 function leave(message = "") {
+  closeProfile();
   if (peerSession) peerSession.close();
   else if (token) post("/api/leave", { token }).catch(() => {});
   token = null;
@@ -1126,7 +1196,7 @@ function animate(now) {
   }
   if (game && !waitingForStart()) paintTerrain();
   const frame = now * runFps / 1000 % spriteFrames;
-  if (mode === "setup" && !$("#player-setup").hidden && atlasReady) {
+  if ((mode === "setup" || profileDialog.open) && !playerSetup.hidden && atlasReady) {
     const spriteKey = [selectedTint, reduceMotion.matches ? 0 : Math.floor(frame)].join();
     if (previousPortrait !== spriteKey) {
       portrait.clearRect(0, 0, 64, 64);
@@ -1142,8 +1212,7 @@ function animate(now) {
   } else if (foregroundVisible) {
     board.clearRect(0, 0, canvas.width, canvas.height);
     worldMap.classList.remove("is-following");
-    if (game?.winner) layoutResultMap();
-    else worldMap.style.transform = "";
+    worldMap.style.transform = "";
     cameraX = -1;
     cameraY = -1;
     updateZoneWarning(null);

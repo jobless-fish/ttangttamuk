@@ -678,15 +678,20 @@
   function setHuman(game, id, tint, name) {
     const player = game.players[id - 1];
     player.bot = false;
-    player.name = playerName(name) || "플레이어 " + id;
+    setProfile(game, id, tint, name);
     player.aliveTicks = 0;
     player.lastDeath = null;
     player.inputBoost = false;
     player.boosting = false;
     player.boostSpent = 0;
     player.boostLocked = false;
+  }
+
+  function setProfile(game, id, tint, name) {
+    const player = game.players[id - 1];
+    player.name = playerName(name) || "플레이어 " + id;
     player.tint = isColor(tint) ? tint.toUpperCase() : null;
-    if (player.tint) player.color = player.tint;
+    player.color = player.tint || palette[id - 1];
   }
 
   function snapshot(game, knownMaskVersion) {
@@ -717,7 +722,7 @@
   const arena = {
     width, height, size, tickMs, botStepTicks, palette, directions, steps, survivalSeconds, boostSeconds, characterScale,
     defenseMs, finaleLimitMs, finaleArea, bodyRadius, trailRadius,
-    isColor, playerName, combineDirections, steer, detail, mapWidth, mapHeight, create, advance, setHuman, snapshot
+    isColor, playerName, combineDirections, steer, detail, mapWidth, mapHeight, create, advance, setHuman, setProfile, snapshot
   };
   if (typeof module === "object" && module.exports) module.exports = arena;
   else window.Arena = arena;

@@ -1,6 +1,7 @@
 "use strict";
 
 const { copyFileSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { createHash } = require("node:crypto");
 const { join } = require("node:path");
 
 const root = join(__dirname, "..");
@@ -21,6 +22,10 @@ if (!page.includes(tag)) throw new Error("The Pages build could not enable brows
 const peerScript = '  <script defer src="peer-room.js"></script>';
 if (!page.includes(peerScript)) throw new Error("The Pages build could not locate the multiplayer script.");
 const staticPage = page.replace(tag, '<body data-scene="setup" data-static-host>')
-  .replace(peerScript, '  <script defer src="assets/peerjs-1.5.5.min.js"></script>\n' + peerScript);
+  .replace(peerScript, '  <script defer src="assets/peerjs-1.5.5.min.js"></script>\n' + peerScript)
+  .replace(/"(arena\.js|peer-room\.js|app\.js|style\.css)"/g, (attribute, file) => {
+    const version = createHash("sha256").update(readFileSync(join(target, file))).digest("hex").slice(0, 12);
+    return '"' + file + '?v=' + version + '"';
+  });
 writeFileSync(join(target, "index.html"), staticPage);
 console.log("Static game exported to dist/pages");

@@ -103,6 +103,9 @@ p { line-height: 1.5; }
 .world-map { position: absolute; inset: 0; transform-origin: top left; }
 .world-map.is-following { will-change: transform; }
 .board-stack canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.result-background { position: absolute; inset: 0; display: none; width: 100%; height: 100%; object-fit: contain; }
+.arena-panel[data-phase="result"] .world-map { visibility: hidden; }
+.arena-panel[data-phase="result"] .result-background { display: block; }
 .world-map.is-following #terrain, #board { image-rendering: pixelated; }
 body[data-scene="match"] #board {
   touch-action: none;
@@ -437,6 +440,10 @@ body[data-static-host] .static-host-note {
 #back-menu { justify-self: start; }
 .player-setup .portrait { min-height: 120px; margin: 0; }
 .player-setup #character { width: 128px; margin: 0; }
+#profile-dialog { width: min(calc(100% - 32px), 360px); max-height: calc(100% - 32px); padding: 0; border: 0; background: transparent; color: inherit; }
+#profile-dialog::backdrop { background: #302e2780; }
+#profile-dialog .portrait { background-color: #e6e8dc; }
+#profile-dialog #lobby-message { color: #914738; }
 #player-name, #invite-link {
   width: 100%;
   min-width: 0;

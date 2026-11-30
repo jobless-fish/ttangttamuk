@@ -84,15 +84,26 @@ test("the same invite automatically connects friends to the host game", async ()
     const waiting = await guest.request("/api/state", {});
     assert.equal(waiting.started, false);
     assert.equal(waiting.game.players[2].name, "플레이어 3");
+    await guest.request("/api/profile", { id: owner.id, name: "  새 이름  ", tint: "#448866" });
+    const profiles = (await other.request("/api/state", {})).game.players;
+    assert.equal(profiles[0].name, "방장");
+    assert.equal(profiles[1].name, "새 이름");
+    assert.equal(profiles[1].color, "#448866");
+    await other.request("/api/profile", { name: "기본 색상", tint: "#123456" });
+    await other.request("/api/profile", { name: "기본 색상", tint: null });
+    const original = (await host.request("/api/state", {})).game.players[2];
+    assert.equal(original.tint, null);
+    assert.equal(original.color, Arena.palette[2]);
     await assert.rejects(guest.request("/api/start", { token: owner.token }), /방장만/);
     const start = await host.request("/api/start", {});
+    await assert.rejects(guest.request("/api/profile", { name: "경기 중 변경" }), /경기가 시작되기 전에만/);
     await assert.rejects(late.join(owner.inviteId, {}), /이미 시작/);
     const seen = await guest.request("/api/state", { direction: "east" });
     assert.equal(seen.started, true);
     assert.equal(seen.round, start.round);
     assert.deepEqual(seen.game.maskRuns, start.game.maskRuns);
-    assert.equal(seen.game.players[1].name, "친구");
-    assert.equal(seen.game.players[1].tint, "#884466");
+    assert.equal(seen.game.players[1].name, "새 이름");
+    assert.equal(seen.game.players[1].tint, "#448866");
     assert.equal((await guest.request("/api/state", {
       round: seen.round, maskVersion: seen.game.ownershipVersion
     })).game.maskRuns, undefined);

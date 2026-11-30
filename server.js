@@ -96,7 +96,7 @@ createServer(async (request, response) => {
       return;
     }
 
-    if (request.method === "POST" && ["/api/create", "/api/join", "/api/state", "/api/leave", "/api/start"].includes(path)) {
+    if (request.method === "POST" && ["/api/create", "/api/join", "/api/state", "/api/leave", "/api/start", "/api/profile"].includes(path)) {
       const body = await readBody(request);
       const creating = path === "/api/create";
       const { remoteAddress, localAddress } = request.socket;
@@ -124,6 +124,13 @@ createServer(async (request, response) => {
       const client = clients.get(body.token);
       if (!client) return reply(response, 401, { error: "경기장 연결이 만료되었습니다. 다시 입장하세요." });
       client.seen = Date.now();
+      if (path === "/api/profile") {
+        if (room.started) return reply(response, 409, { error: "경기가 시작되기 전에만 이름과 색상을 바꿀 수 있습니다." });
+        client.name = Arena.playerName(body.name);
+        client.tint = Arena.isColor(body.tint) ? body.tint : null;
+        Arena.setProfile(room.game, client.id, client.tint, client.name);
+        return reply(response, 200, {});
+      }
       const host = clients.get(room.hostToken).id;
       if (path === "/api/leave") {
         client.seen = 0;
