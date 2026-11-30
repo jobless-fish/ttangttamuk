@@ -15,11 +15,13 @@ const files = new Map([
   ["/peer-room.js", ["peer-room.js", "text/javascript; charset=utf-8"]],
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
   ["/explosion-fx.js", ["explosion-fx.js", "text/javascript; charset=utf-8"]],
+  ["/music.js", ["music.js", "text/javascript; charset=utf-8"]],
   ["/assets/raven.js", ["assets/raven.js", "text/javascript; charset=utf-8"]],
   ["/assets/teal-spritesheet_8dir.png", ["assets/teal-spritesheet_8dir.png", "image/png"]],
   ["/assets/pixel-button.png", ["assets/pixel-button.png", "image/png"]],
   ["/assets/MulmaruMono.woff2", ["assets/MulmaruMono.woff2", "font/woff2"]],
-  ["/assets/background.jpg", ["assets/background.jpg", "image/jpeg"]]
+  ["/assets/background.jpg", ["assets/background.jpg", "image/jpeg"]],
+  ["/assets/bgm-loop.mp3", ["assets/bgm-loop.mp3", "audio/mpeg"]]
 ]);
 const rooms = new Map();
 const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";

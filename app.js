@@ -9,6 +9,7 @@ const portrait = $("#character").getContext("2d");
 const arenaPanel = $(".arena-panel");
 const fullScreen = $("#fullscreen");
 const fpsDisplay = $("#fps");
+const music = GameMusic.create($("#music-toggle"));
 const revealProgress = $("#reveal-progress");
 const survival = $("#survival");
 const lifeLand = $("#life-land");
@@ -649,6 +650,7 @@ function updateMatchInfo() {
   if (mode !== "setup") document.body.dataset.scene = waiting ? "waiting" : "match";
   waitingRoom.hidden = !waiting;
   arenaPanel.hidden = waiting;
+  music.setActive(mode !== "setup" && !waiting && !game.winner);
   if (waiting) {
     const host = myId === hostId;
     const occupied = game.players.filter(player => player.active);
@@ -838,6 +840,7 @@ function showMessage(message) {
 function changeMode(value) {
   mode = value;
   const setup = mode === "setup";
+  if (setup) music.setActive(false);
   if (setup) zoomFactor = targetZoomFactor = 1;
   document.body.dataset.scene = setup ? "setup" : "match";
   $("#lobby").hidden = !setup;
